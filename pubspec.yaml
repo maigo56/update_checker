@@ -1,0 +1,38 @@
+name: update_checker
+description: 官网应用更新检查工具
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  provider: ^6.1.2
+  http: ^1.2.2
+  html: ^0.15.4
+  crypto: ^3.0.5
+  path_provider: ^2.1.4
+  path: ^1.9.0
+  archive: ^3.6.1
+  file_picker: ^8.1.2
+  flutter_inappwebview: ^6.1.5
+  url_launcher: ^6.3.0
+  open_filex: ^4.5.0
+  tray_manager: ^0.2.3
+  window_manager: ^0.4.2
+  permission_handler: ^11.3.1
+  workmanager: ^0.5.2
+  flutter_local_notifications: ^17.2.2
+  uuid: ^4.5.0
+  intl: ^0.19.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

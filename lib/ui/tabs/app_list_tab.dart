@@ -1,0 +1,681 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../models/app_entry.dart';
+import '../../models/settings.dart';
+import '../../services/app_action_service.dart';
+import '../../services/download_service.dart';
+import '../../services/installer_service.dart';
+import '../../services/logger.dart';
+import '../../services/storage_service.dart';
+import '../../services/update_check_service.dart';
+import '../../utils/path_util.dart';
+import '../theme.dart';
+import '../widgets/app_row.dart';
+import '../widgets/app_settings_dialog.dart';
+import '../widgets/log_panel.dart';
+
+/// 应用列表主界面。
+class AppListTab extends StatefulWidget {
+  const AppListTab({super.key});
+
+  @override
+  State<AppListTab> createState() => _AppListTabState();
+}
+
+class _AppListTabState extends State<AppListTab> {
+  String _groupFilter = '';
+  bool _busy = false;
+  UpdateCheckCancel? _checkCancel;
+  DownloadCancelToken? _downloadCancel;
+
+  // ============ 操作 ============
+
+  Future<void> _checkAll(StorageService storage) async {
+    if (_busy) return;
+    final settings = storage.settings;
+    final apps = storage.apps;
+    if (apps.isEmpty) {
+      _snack('应用列表为空，请先添加应用');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _checkCancel = UpdateCheckCancel();
+    });
+
+    try {
+      final report = await UpdateCheckService.checkAll(
+        apps: apps,
+        settings: settings,
+        cancel: _checkCancel,
+        onAppUpdated: (updated) {
+          storage.replaceAppInPlace(updated);
+        },
+      );
+      await storage.saveNow(summary: '批量检查更新');
+
+      AppLogger.instance.info(
+        '批量检查完成：共 ${report.total}，已检查 ${report.checked}，'
+        '有新版 ${report.hasUpdate}，最新 ${report.noUpdate}，'
+        '失败 ${report.failed}，跳过 ${report.skipped}'
+        '${report.cancelled ? '（已取消）' : ''}',
+      );
+    } catch (e) {
+      AppLogger.instance.error('批量检查异常：$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _checkCancel = null;
+        });
+      }
+    }
+  }
+
+  void _cancelCheck() {
+    _checkCancel?.cancel();
+    AppLogger.instance.warning('正在取消检查…');
+  }
+
+  Future<void> _checkOne(StorageService storage, AppEntry app) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _checkCancel = UpdateCheckCancel();
+    });
+    try {
+      final report = await UpdateCheckService.checkAll(
+        apps: [app],
+        settings: storage.settings,
+        cancel: _checkCancel,
+        onAppUpdated: (updated) {
+          storage.replaceAppInPlace(updated);
+        },
+      );
+      await storage.saveNow(summary: '检查 ${app.name}');
+      AppLogger.instance.info(
+        '${app.name} 检查完成：${report.hasUpdate > 0 ? '有新版本' : '已是最新'}',
+      );
+    } catch (e) {
+      AppLogger.instance.error('检查异常：$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _checkCancel = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _downloadAll(StorageService storage) async {
+    if (_busy) return;
+    final apps = storage.apps
+        .where((a) => !a.disabled && a.status == AppRunStatus.hasUpdate)
+        .toList();
+    if (apps.isEmpty) {
+      _snack('没有需要下载的更新');
+      return;
+    }
+    final dir = await _resolveDownloadDir(storage.settings);
+    if (dir == null) return;
+
+    setState(() {
+      _busy = true;
+      _downloadCancel = DownloadCancelToken();
+    });
+
+    var done = 0;
+    var failed = 0;
+    try {
+      for (final app in apps) {
+        if (_downloadCancel?.cancelled == true) break;
+        final r = await AppActionService.download(
+          app: app,
+          settings: storage.settings,
+          downloadDir: dir,
+          cancelToken: _downloadCancel,
+          onUpdated: (updated) {
+            storage.replaceAppInPlace(updated);
+          },
+        );
+        if (r.success) {
+          done++;
+        } else if (!r.cancelled) {
+          failed++;
+        }
+      }
+      await storage.saveNow(summary: '批量下载更新');
+      AppLogger.instance.info(
+        '批量下载完成：成功 $done，失败 $failed'
+        '${_downloadCancel?.cancelled == true ? '（已取消）' : ''}',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _downloadCancel = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _downloadOne(StorageService storage, AppEntry app) async {
+    if (_busy) return;
+    final dir = await _resolveDownloadDir(storage.settings);
+    if (dir == null) return;
+
+    setState(() {
+      _busy = true;
+      _downloadCancel = DownloadCancelToken();
+    });
+    try {
+      await AppActionService.download(
+        app: app,
+        settings: storage.settings,
+        downloadDir: dir,
+        cancelToken: _downloadCancel,
+        onUpdated: (updated) {
+          storage.replaceAppInPlace(updated);
+        },
+      );
+      await storage.saveNow(summary: '下载 ${app.name}');
+    } catch (e) {
+      AppLogger.instance.error('下载异常：$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _downloadCancel = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _installOne(StorageService storage, AppEntry app) async {
+    if (_busy) return;
+    if (app.lastDownload == null) {
+      _snack('该应用还没有下载记录');
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      final prep = await AppActionService.prepareInstall(app: app);
+      if (!prep.success) {
+        _snack(prep.error ?? '准备安装失败');
+        return;
+      }
+
+      if (prep.kind == DownloadedFileKind.installer ||
+          prep.kind == DownloadedFileKind.other) {
+        final r = await AppActionService.runInstall(
+          app: app,
+          onUpdated: (u) => storage.replaceAppInPlace(u),
+        );
+        await storage.saveNow(summary: '安装 ${app.name}');
+        if (!r.success && r.error != null) _snack(r.error!);
+        return;
+      }
+
+      // archive：弹窗让用户确认目标目录和策略
+      final archivePrep = prep.archivePrep!;
+      if (archivePrep.detectedInstallers.isNotEmpty) {
+        final useInstaller = await _askRunInstaller(archivePrep);
+        if (useInstaller == true) {
+          // 打开临时目录，用户手动处理
+          await revealFile(archivePrep.tempDir ?? '');
+          return;
+        }
+      }
+
+      final choice = await _askExtractTarget(app, archivePrep);
+      if (choice == null) return;
+
+      await AppActionService.extractAndMove(
+        app: app,
+        srcRoot: archivePrep.effectiveSrcRoot ?? archivePrep.tempDir ?? '',
+        targetDir: choice.targetDir,
+        policy: choice.policy,
+        tempDirToCleanup: archivePrep.tempDir,
+        onUpdated: (u) => storage.replaceAppInPlace(u),
+      );
+      await storage.saveNow(summary: '解压 ${app.name}');
+    } catch (e) {
+      AppLogger.instance.error('安装异常：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool?> _askRunInstaller(ArchivePrepareResult prep) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('检测到安装程序'),
+        content: Text(
+          '解压后发现了安装程序：\n\n'
+          '${prep.detectedInstallers.join('\n')}\n\n'
+          '是否直接运行安装程序？\n'
+          '选择「取消」将继续按文件移动方式处理。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('继续移文件'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('运行安装'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<_ExtractChoice?> _askExtractTarget(
+    AppEntry app,
+    ArchivePrepareResult prep,
+  ) async {
+    var targetDir = app.extractTargetDir.isNotEmpty
+        ? app.extractTargetDir
+        : await PathUtil.defaultDownloadDir();
+    var policy = app.conflictPolicy;
+
+    return showDialog<_ExtractChoice>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setLocal) {
+          return AlertDialog(
+            title: const Text('解压并移动到目标目录'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '模式：${_modeLabel(prep.effectiveMode)}'
+                    '${prep.hint != null ? '\n${prep.hint}' : ''}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 10),
+                  Text('目标目录：$targetDir',
+                      style: const TextStyle(fontSize: 12)),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Text('同名冲突：', style: TextStyle(fontSize: 12)),
+                      DropdownButton<ArchiveConflictPolicy>(
+                        value: policy,
+                        items: const [
+                          DropdownMenuItem(
+                            value: ArchiveConflictPolicy.ask,
+                            child: Text('跳过（保守）'),
+                          ),
+                          DropdownMenuItem(
+                            value: ArchiveConflictPolicy.overwrite,
+                            child: Text('覆盖'),
+                          ),
+                          DropdownMenuItem(
+                            value: ArchiveConflictPolicy.skip,
+                            child: Text('全部跳过'),
+                          ),
+                          DropdownMenuItem(
+                            value: ArchiveConflictPolicy.rename,
+                            child: Text('重命名保留两个'),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setLocal(() => policy = v);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              OutlinedButton(
+                onPressed: () async {
+                  final dir = await FilePicker.platform.getDirectoryPath(
+                    dialogTitle: '选择解压目标目录',
+                    initialDirectory: targetDir,
+                  );
+                  if (dir != null) setLocal(() => targetDir = dir);
+                },
+                child: const Text('选择目录…'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  _ExtractChoice(targetDir: targetDir, policy: policy),
+                ),
+                child: const Text('开始解压'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  String _modeLabel(ArchiveExtractMode m) {
+    switch (m) {
+      case ArchiveExtractMode.auto:
+        return '自动识别';
+      case ArchiveExtractMode.flat:
+        return '扁平（只移第一层）';
+      case ArchiveExtractMode.skip1:
+        return '跳过 1 层';
+      case ArchiveExtractMode.skip2:
+        return '跳过 2 层';
+      case ArchiveExtractMode.tempOnly:
+        return '仅解压到临时目录';
+    }
+  }
+
+  Future<String?> _resolveDownloadDir(AppSettings settings) async {
+    if (settings.downloadDir.trim().isNotEmpty) {
+      return settings.downloadDir.trim();
+    }
+    final dir = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择下载保存位置',
+    );
+    if (dir == null) return null;
+    final storage = context.read<StorageService>();
+    final newSettings = settings.copy()..downloadDir = dir;
+    storage.updateSettings(newSettings, summary: '设置下载位置');
+    return dir;
+  }
+
+  Future<void> _pickDownloadDir(StorageService storage) async {
+    final dir = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择下载保存位置',
+      initialDirectory: storage.settings.downloadDir,
+    );
+    if (dir == null) return;
+    final s = storage.settings.copy()..downloadDir = dir;
+    storage.updateSettings(s, summary: '设置下载位置');
+    AppLogger.instance.info('下载位置已设为：$dir');
+  }
+
+  Future<void> _openSite(AppEntry app) async {
+    final url = app.rule.pageUrl.trim();
+    if (url.isEmpty) {
+      _snack('该应用未设置抓取页面 URL');
+      return;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null) {
+      _snack('URL 格式错误：$url');
+      return;
+    }
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      _snack('打开失败：$e');
+    }
+  }
+
+  Future<void> _revealOne(AppEntry app) async {
+    if (app.lastDownload == null) {
+      _snack('该应用还没有下载记录');
+      return;
+    }
+    await AppActionService.revealLastDownload(app);
+  }
+
+  Future<void> _toggleDisabled(StorageService storage, AppEntry app) async {
+    app.disabled = !app.disabled;
+    app.status = app.disabled ? AppRunStatus.disabled : AppRunStatus.idle;
+    storage.updateApp(app, save: true);
+    await storage.saveNow(summary: app.disabled ? '禁用应用' : '启用应用');
+  }
+
+  Future<void> _remove(StorageService storage, AppEntry app) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除应用'),
+        content: Text('确认删除「${app.name}」？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    storage.removeApp(app.id);
+    await storage.saveNow(summary: '删除应用：${app.name}');
+  }
+
+  Future<void> _openAppSettings(
+    StorageService storage,
+    AppEntry app,
+  ) async {
+    final updated = await showDialog<AppEntry>(
+      context: context,
+      builder: (ctx) => AppSettingsDialog(
+        entry: app,
+        globalSettings: storage.settings,
+        existingGroups: storage.groups,
+      ),
+    );
+    if (updated == null) return;
+    storage.updateApp(updated, save: true);
+    await storage.saveNow(summary: '修改应用设置：${updated.name}');
+    AppLogger.instance.info('应用设置已保存：${updated.name}');
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  // ============ UI ============
+
+  @override
+  Widget build(BuildContext context) {
+    final storage = context.watch<StorageService>();
+
+    final allApps = storage.apps;
+    final groups = storage.groups;
+    final visible = _groupFilter.isEmpty
+        ? allApps
+        : allApps.where((a) => a.group == _groupFilter).toList();
+
+    return Column(
+      children: [
+        _buildToolbar(context, storage),
+        if (groups.isNotEmpty) _buildGroupBar(context, groups),
+        Expanded(
+          child: visible.isEmpty
+              ? _emptyState(context)
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  itemCount: visible.length,
+                  itemBuilder: (ctx, i) {
+                    final app = visible[i];
+                    return AppRow(
+                      key: ValueKey(app.id),
+                      app: app,
+                      onCheck: () => _checkOne(storage, app),
+                      onDownload: () => _downloadOne(storage, app),
+                      onInstall: () => _installOne(storage, app),
+                      onSettings: () => _openAppSettings(storage, app),
+                      onOpenSite: () => _openSite(app),
+                      onReveal: () => _revealOne(app),
+                      onToggleDisabled: () => _toggleDisabled(storage, app),
+                      onRemove: () => _remove(storage, app),
+                    );
+                  },
+                ),
+        ),
+        const LogPanel(),
+      ],
+    );
+  }
+
+  Widget _buildToolbar(BuildContext context, StorageService storage) {
+    final theme = Theme.of(context);
+    final dirText = storage.settings.downloadDir.isEmpty
+        ? '（未设置，将每次询问）'
+        : storage.settings.downloadDir;
+
+    final checking = _busy && _checkCancel != null;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          Tooltip(
+            message: '点击选择下载保存位置\n当前：$dirText',
+            child: OutlinedButton.icon(
+              onPressed: () => _pickDownloadDir(storage),
+              icon: const Icon(AppIcons.folder, size: 16),
+              label: Text(
+                '下载位置',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (checking)
+            OutlinedButton.icon(
+              onPressed: _cancelCheck,
+              icon: const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              label: const Text('取消检查', style: TextStyle(fontSize: 12)),
+            )
+          else
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _checkAll(storage),
+              icon: const Icon(AppIcons.refresh, size: 16),
+              label: const Text('一键检查更新', style: TextStyle(fontSize: 12)),
+            ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _downloadAll(storage),
+            icon: const Icon(AppIcons.download, size: 16),
+            label:
+                const Text('一键下载所有更新', style: TextStyle(fontSize: 12)),
+          ),
+          const Spacer(),
+          Text(
+            '共 ${storage.apps.length} 个应用，'
+            '${storage.apps.where((a) => a.status == AppRunStatus.hasUpdate).length} 个有新版本',
+            style: TextStyle(
+              fontSize: 12,
+              color: theme.textTheme.bodySmall?.color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupBar(BuildContext context, List<String> groups) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _groupChip('全部', ''),
+            for (final g in groups) ...[ 
+              const SizedBox(width: 6),
+              _groupChip(g, g),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _groupChip(String label, String value) {
+    final selected = _groupFilter == value;
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: () => setState(() => _groupFilter = value),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? theme.colorScheme.primary.withAlpha(30)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.dividerColor,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.textTheme.bodySmall?.color,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyState(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.apps,
+            size: 48,
+            color: theme.disabledColor,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '还没有应用。点击上方「+」新增。',
+            style: TextStyle(color: theme.disabledColor),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExtractChoice {
+  final String targetDir;
+  final ArchiveConflictPolicy policy;
+  _ExtractChoice({required this.targetDir, required this.policy});
+}

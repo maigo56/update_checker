@@ -1,0 +1,686 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../models/app_entry.dart';
+import '../../models/extractor.dart';
+import '../../models/scrape_rule.dart';
+import '../../services/logger.dart';
+import '../../services/storage_service.dart';
+import '../../utils/picker_js.dart';
+import '../platform/webview_box.dart';
+import '../theme.dart';
+import '../widgets/element_picker.dart';
+import '../widgets/side_filter_panel.dart';
+
+enum NewAppField {
+  appName('应用名'),
+  version('版本号'),
+  updateDate('更新日期'),
+  downloadLink('下载链接'),
+  sha256('SHA256'),
+  fileSize('文件大小');
+
+  const NewAppField(this.label);
+  final String label;
+}
+
+class NewAppTab extends StatefulWidget {
+  final int tabId;
+  final VoidCallback onFinished;
+
+  const NewAppTab({
+    super.key,
+    required this.tabId,
+    required this.onFinished,
+  });
+
+  @override
+  State<NewAppTab> createState() => _NewAppTabState();
+}
+
+class _NewAppTabState extends State<NewAppTab> {
+  final _urlCtrl = TextEditingController();
+  final _nameOverrideCtrl = TextEditingController();
+  final _groupCtrl = TextEditingController();
+  final _overlayKey = GlobalKey<ElementPickerOverlayState>();
+
+  WebViewBoxController? _browser;
+  bool _pageReady = false;
+  bool _busy = false;
+  String _currentUrl = '';
+
+  NewAppField? _pickingField;
+  PickerSelection? _selection;
+  Timer? _pollTimer;
+
+  final ScrapeRule _rule = ScrapeRule();
+
+  String? _previewAppName;
+  String? _previewVersion;
+  String? _previewUpdateDate;
+  String? _previewDownloadUrl;
+  String? _previewSha256;
+  String? _previewFileSize;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlCtrl.text = 'https://';
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _urlCtrl.dispose();
+    _nameOverrideCtrl.dispose();
+    _groupCtrl.dispose();
+    super.dispose();
+  }
+
+  // ============ 加载 / 刷新 ============
+
+  String _normalizeUrl(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return '';
+    if (t.startsWith('http://') || t.startsWith('https://')) return t;
+    return 'https://$t';
+  }
+
+  Future<void> _loadUrl() async {
+    final url = _normalizeUrl(_urlCtrl.text);
+    if (url.isEmpty) {
+      _snack('请输入网址');
+      return;
+    }
+    setState(() {
+      _pageReady = false;
+      _currentUrl = url;
+    });
+    await _browser?.load(url);
+  }
+
+  Future<void> _refresh() async {
+    await _browser?.reload();
+  }
+
+  void _onLoadStop(String url) {
+    if (!mounted) return;
+    setState(() {
+      _pageReady = true;
+      _currentUrl = url;
+      if (_urlCtrl.text.trim().isEmpty || _urlCtrl.text.startsWith('https://')) {
+        _urlCtrl.text = url;
+      }
+    });
+    _browser?.evalJs(PickerJs.install);
+  }
+
+  // ============ 拾取流程 ============
+
+  Future<void> _startPicking(NewAppField field) async {
+    if (!_pageReady || _browser == null) {
+      _snack('请先加载网页');
+      return;
+    }
+    await _browser!.evalJs(PickerJs.install);
+    await _browser!.evalJs('window.ucStart();');
+    setState(() {
+      _pickingField = field;
+      _selection = null;
+    });
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 200), (_) async {
+      if (_pickingField == null) return;
+      final raw = await _browser?.evalJs('window.ucInfo();');
+      final sel = PickerJs.parseSelection(raw);
+      if (sel == null || !mounted) return;
+      if (_selection == null || _selection!.selector != sel.selector) {
+        setState(() => _selection = sel);
+      }
+    });
+  }
+
+  Future<void> _stopPicking() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    await _browser?.evalJs('window.ucStop();');
+    if (mounted) {
+      setState(() {
+        _pickingField = null;
+        _selection = null;
+      });
+    }
+  }
+
+  Future<void> _navigate(String jsCall) async {
+    final raw = await _browser?.evalJs(jsCall);
+    final sel = PickerJs.parseSelection(raw);
+    if (!mounted) return;
+    if (sel == null) {
+      _overlayKey.currentState?.flashInvalid();
+      return;
+    }
+    setState(() => _selection = sel);
+  }
+
+  Future<void> _confirmPick() async {
+    final field = _pickingField;
+    final sel = _selection;
+    if (field == null || sel == null) {
+      _snack('请先在网页上点选一个元素');
+      return;
+    }
+
+    // 保存 selector / nth / textHash
+    if (field == NewAppField.downloadLink) {
+      _rule.downloadLink.base.cssSelector = sel.selector;
+      _rule.downloadLink.base.nth = sel.nth;
+      _rule.downloadLink.base.textHash = fnv1aHash(sel.text);
+    } else {
+      final loc = _fieldLocatorFor(field);
+      if (loc != null) {
+        loc.cssSelector = sel.selector;
+        loc.nth = sel.nth;
+        loc.textHash = fnv1aHash(sel.text);
+      }
+    }
+
+    await _stopPicking();
+    await _openSideFilter(field, sel);
+  }
+
+  Future<void> _openSideFilter(
+    NewAppField field,
+    PickerSelection sel,
+  ) async {
+    final isDownload = field == NewAppField.downloadLink;
+    final existingExtractor = isDownload
+        ? (_rule.downloadLink.base.extractor)
+        : _fieldLocatorFor(field)?.extractor;
+    final initialIdx = isDownload ? _rule.downloadLink.selectedAnchorIndex : 0;
+
+    final result = await showDialog<SideFilterResult>(
+      context: context,
+      builder: (ctx) => SideFilterPanel(
+        fieldLabel: field.label,
+        sourceText: sel.text,
+        isDownloadLink: isDownload,
+        anchors: sel.anchors
+            .map((a) => AnchorItemView(absoluteUrl: a.url, text: a.text))
+            .toList(),
+        initialExtractor: existingExtractor,
+        initialAnchorIndex: initialIdx,
+      ),
+    );
+
+    if (result == null) return;
+
+    if (isDownload) {
+      _rule.downloadLink.mode = result.mode;
+      _rule.downloadLink.selectedAnchorIndex = result.selectedAnchorIndex;
+      if (result.mode == DownloadLinkMode.generic) {
+        _rule.downloadLink.base.extractor = result.extractor;
+      }
+    } else {
+      final loc = _fieldLocatorFor(field);
+      if (loc != null) loc.extractor = result.extractor;
+    }
+
+    await _recomputePreviews();
+  }
+
+  FieldLocator? _fieldLocatorFor(NewAppField field) {
+    switch (field) {
+      case NewAppField.appName:
+        return _rule.appName;
+      case NewAppField.version:
+        return _rule.version;
+      case NewAppField.updateDate:
+        return _rule.updateDate;
+      case NewAppField.downloadLink:
+        return _rule.downloadLink.base;
+      case NewAppField.sha256:
+        return _rule.sha256;
+      case NewAppField.fileSize:
+        return _rule.fileSize;
+    }
+  }
+
+  // ============ 预览 ============
+
+  Future<void> _recomputePreviews() async {
+    final html = await _browser?.getHtml() ?? '';
+    if (html.isEmpty) return;
+    dom.Document doc;
+    try {
+      doc = html_parser.parse(html);
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _previewAppName = _extract(_rule.appName, doc);
+      _previewVersion = _extract(_rule.version, doc);
+      _previewUpdateDate = _extract(_rule.updateDate, doc);
+      _previewSha256 = _extract(_rule.sha256, doc);
+      _previewFileSize = _extract(_rule.fileSize, doc);
+      _previewDownloadUrl = _extractDownloadUrl(_rule.downloadLink, doc);
+    });
+  }
+
+  String? _extract(FieldLocator loc, dom.Document doc) {
+    if (!loc.configured) return null;
+    try {
+      final els = doc.querySelectorAll(loc.cssSelector);
+      if (els.isEmpty || loc.nth < 0 || loc.nth >= els.length) return null;
+      final raw = els[loc.nth].text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final r = loc.extractor.extract(raw);
+      return r.ok ? r.value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _extractDownloadUrl(DownloadLinkLocator dl, dom.Document doc) {
+    if (!dl.base.configured) return null;
+    try {
+      final list = doc.querySelectorAll(dl.base.cssSelector);
+      if (list.isEmpty || dl.base.nth < 0 || dl.base.nth >= list.length) {
+        return null;
+      }
+      final root = list[dl.base.nth];
+      if (dl.mode == DownloadLinkMode.generic) {
+        final raw = root.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final r = dl.base.extractor.extract(raw);
+        if (!r.ok) return null;
+        return _resolveUrl(_currentUrl, r.value);
+      }
+      final anchors = <dom.Element>[
+        if (root.localName == 'a') root,
+        ...root.querySelectorAll('a'),
+      ];
+      final seen = <String>{};
+      final candidates = <String>[];
+      for (final a in anchors) {
+        final href = (a.attributes['href'] ?? '').trim();
+        if (href.isEmpty) continue;
+        final lower = href.toLowerCase();
+        if (lower.startsWith('#') ||
+            lower.startsWith('javascript:') ||
+            lower.startsWith('mailto:') ||
+            lower.startsWith('tel:')) {
+          continue;
+        }
+        final abs = _resolveUrl(_currentUrl, href);
+        if (seen.add(abs)) candidates.add(abs);
+      }
+      if (dl.selectedAnchorIndex < 0 ||
+          dl.selectedAnchorIndex >= candidates.length) {
+        return null;
+      }
+      return candidates[dl.selectedAnchorIndex];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _resolveUrl(String base, String relative) {
+    final r = relative.trim();
+    if (r.isEmpty) return '';
+    final lower = r.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('ftp://')) {
+      return r;
+    }
+    try {
+      return Uri.parse(base).resolve(r).toString();
+    } catch (_) {
+      return r;
+    }
+  }
+
+  // ============ 完成 ============
+
+  Future<void> _finish() async {
+    if (_busy) return;
+    final missing = <String>[];
+    if (!_rule.appName.configured) missing.add('应用名');
+    if (!_rule.version.configured) missing.add('版本号');
+    if (!_rule.downloadLink.base.configured) missing.add('下载链接');
+    if (missing.isNotEmpty) {
+      _snack('请先定位：${missing.join('、')}');
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      await _recomputePreviews();
+      if (_previewVersion == null) {
+        _snack('版本号提取失败，请检查规则或网页是否已变化');
+        return;
+      }
+      if (_previewDownloadUrl == null) {
+        _snack('下载链接提取失败，请检查规则');
+        return;
+      }
+
+      final defaultName = _previewAppName?.trim().isNotEmpty == true
+          ? _previewAppName!.trim()
+          : '未命名应用';
+
+      final ok = await _showConfirmDialog(defaultName);
+      if (ok != true) return;
+
+      final storage = context.read<StorageService>();
+      final displayName = _nameOverrideCtrl.text.trim().isNotEmpty
+          ? _nameOverrideCtrl.text.trim()
+          : defaultName;
+      final entry = AppEntry(
+        id: const Uuid().v4(),
+        name: displayName,
+        group: _groupCtrl.text.trim(),
+        rule: _rule,
+      );
+      storage.addApp(entry);
+      await storage.saveNow(summary: '新增应用：${entry.name}');
+      AppLogger.instance.success('新增应用：${entry.name}');
+
+      widget.onFinished();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool?> _showConfirmDialog(String defaultName) {
+    _nameOverrideCtrl.text = defaultName;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认保存'),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _previewRow('应用名', _previewAppName ?? '（未匹配）'),
+                _previewRow('版本号', _previewVersion ?? '（未匹配）'),
+                _previewRow(
+                  '更新日期',
+                  _previewUpdateDate ?? '（未配置或未匹配）',
+                ),
+                _previewRow(
+                  '下载链接',
+                  _previewDownloadUrl ?? '（未匹配）',
+                ),
+                _previewRow('SHA256', _previewSha256 ?? '（未配置）'),
+                _previewRow('文件大小', _previewFileSize ?? '（未配置）'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _nameOverrideCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '应用显示名称',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _groupCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '分组标签（可选）',
+                    hintText: '例如：开发工具、浏览器',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('返回修改'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _previewRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  // ============ UI ============
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        _buildAddressBar(context),
+        _buildLocateBar(context),
+        Expanded(child: _buildWebArea(context)),
+      ],
+    );
+  }
+
+  Widget _buildAddressBar(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _urlCtrl,
+              style: const TextStyle(fontSize: 13),
+              decoration: const InputDecoration(
+                hintText: '输入网页地址',
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              ),
+              onSubmitted: (_) => _loadUrl(),
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: '加载 / 刷新',
+            iconSize: 20,
+            onPressed: _pageReady ? _refresh : _loadUrl,
+            icon: const Icon(AppIcons.refresh),
+          ),
+          const SizedBox(width: 6),
+          FilledButton.icon(
+            onPressed: _busy ? null : _finish,
+            icon: const Icon(AppIcons.check, size: 16),
+            label: const Text('完成', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocateBar(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _locateButton(NewAppField.appName, required: true),
+            const SizedBox(width: 4),
+            _locateButton(NewAppField.version, required: true),
+            const SizedBox(width: 4),
+            _locateButton(NewAppField.updateDate),
+            const SizedBox(width: 4),
+            _locateButton(NewAppField.downloadLink, required: true),
+            const SizedBox(width: 12),
+            Text(
+              '高级（可选）：',
+              style: TextStyle(
+                fontSize: 11,
+                color: theme.disabledColor,
+              ),
+            ),
+            _locateButton(NewAppField.sha256),
+            const SizedBox(width: 4),
+            _locateButton(NewAppField.fileSize),
+            const SizedBox(width: 8),
+            if (_pickingField != null)
+              TextButton.icon(
+                onPressed: _stopPicking,
+                icon: const Icon(AppIcons.close, size: 16),
+                label: const Text(
+                  '取消定位',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _locateButton(NewAppField field, {bool required = false}) {
+    final loc = _fieldLocatorFor(field);
+    final configured = loc?.configured == true;
+    final picking = _pickingField == field;
+    final theme = Theme.of(context);
+    final label = required ? '${field.label}*' : field.label;
+
+    Color bg = Colors.transparent;
+    Color border = theme.dividerColor;
+    Color fg = theme.textTheme.bodyMedium?.color ?? Colors.black;
+    if (configured) {
+      bg = AppTheme.success.withAlpha(22);
+      border = AppTheme.success.withAlpha(120);
+      fg = AppTheme.success;
+    }
+    if (picking) {
+      bg = theme.colorScheme.primary.withAlpha(30);
+      border = theme.colorScheme.primary;
+      fg = theme.colorScheme.primary;
+    }
+
+    return InkWell(
+      onTap: _pageReady && !_busy ? () => _startPicking(field) : null,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              configured ? AppIcons.check : AppIcons.search,
+              size: 13,
+              color: fg,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              picking ? '定位中…' : label,
+              style: TextStyle(fontSize: 12, color: fg),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWebArea(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: WebViewBox(
+            initialUrl: '',
+            onCreated: (ctrl) {
+              _browser = ctrl;
+            },
+            onLoadStop: _onLoadStop,
+          ),
+        ),
+        if (!_pageReady)
+          Positioned.fill(
+            child: Container(
+              color: Colors.white.withAlpha(200),
+              child: const Center(
+                child: Text(
+                  '请输入网址并点击加载',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+            ),
+          ),
+        ElementPickerOverlay(
+          key: _overlayKey,
+          visible: _pickingField != null,
+          fieldLabel: _pickingField?.label ?? '',
+          currentSelector: _selection?.selector,
+          onParent: () => _navigate('window.ucUp();'),
+          onFirstChild: () => _navigate('window.ucDown();'),
+          onPrev: () => _navigate('window.ucPrev();'),
+          onNext: () => _navigate('window.ucNext();'),
+          onConfirm: _confirmPick,
+          onCancel: _stopPicking,
+        ),
+      ],
+    );
+  }
+}
