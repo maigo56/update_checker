@@ -58,7 +58,7 @@ class InstalledVersionReaderFactory {
 }
 
 /// 一次性便捷函数：读取某应用在本机的已安装版本。
-Future<InstalledVersionResult> readInstalledVersion(AppEntry entry) {
+Future<InstalledVersionResult> readInstalledVersion(AppEntry entry) async {
   if (entry.installedSource == InstalledVersionSource.manual) {
     final v = entry.manualInstalledVersion.trim();
     if (v.isEmpty) {
