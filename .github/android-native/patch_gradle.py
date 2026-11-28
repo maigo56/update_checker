@@ -71,7 +71,14 @@ def inject_signing_block(text: str, block: str, has_release) -> str:
         fail("android { block not found in gradle file")
 
     insert_at = m.end()
-    return text[:insert_at] + block + text[insert_at:]
+    patched = text[:insert_at] + block + text[insert_at:]
+
+    # Kotlin DSL 不会自动导入 java.*，需显式 import。
+    if "import java.util.Properties" not in patched:
+        patched = "import java.util.Properties\nimport java.io.FileInputStream\n\n" + patched
+        print("Injected Java imports for Properties / FileInputStream.")
+
+    return patched
 
 
 def patch_kts() -> None:
