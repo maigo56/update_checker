@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/app_entry.dart';
+import '../../models/download_record.dart';
 import '../../models/settings.dart';
 import '../../services/app_action_service.dart';
+import '../../services/archive_service.dart';
 import '../../services/download_service.dart';
 import '../../services/installer_service.dart';
 import '../../services/logger.dart';

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 应用外部私有目录：默认下载位置所在区 -->
+    <external-files-path
+        name="external_files"
+        path="." />
+
+    <!-- 应用内部私有目录：PathUtil.dataDir() 落地位置 -->
+    <files-path
+        name="internal_files"
+        path="." />
+
+    <!-- 缓存目录 -->
+    <cache-path
+        name="cache"
+        path="." />
+
+    <!-- 外部公共存储：用户通过 SAF 选择过的公共下载目录 -->
+    <external-path
+        name="external_public"
+        path="." />
+</paths>

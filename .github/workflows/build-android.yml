@@ -7,6 +7,7 @@ on:
       - 'lib/**'
       - 'pubspec.yaml'
       - '.github/workflows/build-android.yml'
+      - '.github/android-native/**'
   workflow_dispatch:
 
 jobs:
@@ -39,154 +40,11 @@ jobs:
         run: |
           MAIN_KT=android/app/src/main/kotlin/com/example/update_checker/MainActivity.kt
           mkdir -p "$(dirname "$MAIN_KT")"
-          cat > "$MAIN_KT" << 'KOTLIN_EOF'
-package com.example.update_checker
-
-import android.content.Intent
-import android.content.pm.PackageManager
-import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
-import java.io.File
-
-class MainActivity : FlutterActivity() {
-    private val packageChannel = "com.example.update_checker/package_manager"
-    private val installerChannel = "com.example.update_checker/installer"
-
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, packageChannel)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getPackageVersion" -> {
-                        val pkg = call.argument<String>("packageName")
-                        if (pkg == null) { result.success(null); return@setMethodCallHandler }
-                        try {
-                            @Suppress("DEPRECATION")
-                            val info = packageManager.getPackageInfo(pkg, 0)
-                            result.success(info.versionName)
-                        } catch (e: PackageManager.NameNotFoundException) {
-                            result.success(null)
-                        } catch (e: Exception) {
-                            result.error("ERR", e.message, null)
-                        }
-                    }
-                    "isPackageInstalled" -> {
-                        val pkg = call.argument<String>("packageName")
-                        if (pkg == null) { result.success(false); return@setMethodCallHandler }
-                        try {
-                            @Suppress("DEPRECATION")
-                            packageManager.getPackageInfo(pkg, 0)
-                            result.success(true)
-                        } catch (e: PackageManager.NameNotFoundException) {
-                            result.success(false)
-                        }
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, installerChannel)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "installApk" -> {
-                        val path = call.argument<String>("filePath")
-                        if (path == null) { result.success(false); return@setMethodCallHandler }
-                        try {
-                            val file = File(path)
-                            if (!file.exists()) { result.success(false); return@setMethodCallHandler }
-                            val uri = FileProvider.getUriForFile(
-                                this,
-                                "$packageName.fileprovider",
-                                file
-                            )
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            startActivity(intent)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ERR", e.message, null)
-                        }
-                    }
-                    "openDirectory" -> {
-                        result.success(false)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-    }
-}
-KOTLIN_EOF
-
-      - name: Inject AndroidManifest with FileProvider and queries
-        shell: bash
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          cat > "$MANIFEST" << 'XML_EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <application
-        android:label="update_checker"
-        android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:taskAffinity=""
-            android:theme="@style/LaunchTheme"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-            android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize">
-            <meta-data
-                android:name="io.flutter.embedding.android.NormalTheme"
-                android:resource="@style/NormalTheme" />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-        <meta-data
-            android:name="flutterEmbedding"
-            android:value="2" />
-    </application>
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
-    </queries>
-</manifest>
-XML_EOF
+          cp .github/android-native/MainActivity.kt "$MAIN_KT"
           mkdir -p android/app/src/main/res/xml
-          cat > android/app/src/main/res/xml/file_paths.xml << 'XML_EOF2'
-<?xml version="1.0" encoding="utf-8"?>
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="external" path="." />
-    <external-files-path name="external_files" path="." />
-    <files-path name="internal" path="." />
-    <cache-path name="cache" path="." />
-</paths>
-XML_EOF2
+          cp .github/android-native/file_paths.xml android/app/src/main/res/xml/file_paths.xml
+          cp .github/android-native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          echo "Native files injected."
 
       - name: Setup release signing (if keystore secrets present)
         shell: bash
@@ -198,61 +56,20 @@ XML_EOF2
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
-            cat > android/key.properties <<PROPS
-storePassword=$KEYSTORE_PASSWORD
-keyPassword=$KEY_PASSWORD
-keyAlias=$KEY_ALIAS
-storeFile=upload-keystore.jks
-PROPS
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
             echo "SIGNING=release" >> $GITHUB_ENV
             echo "::notice::Release keystore configured; building signed APK."
           else
             echo "SIGNING=debug" >> $GITHUB_ENV
-            echo "::warning::Keystore secrets not configured. Building debug-signed APK. Updates will require uninstall first."
+            echo "::warning::Keystore secrets not configured. Building debug-signed APK."
           fi
 
       - name: Configure gradle for release signing
         if: env.SIGNING == 'release'
         shell: bash
         run: |
-          GRADLE=android/app/build.gradle.kts
-          if [ -f "$GRADLE" ]; then
-            python3 - << 'PY_EOF'
-import re
-p = 'android/app/build.gradle.kts'
-with open(p, 'r', encoding='utf-8') as f:
-    s = f.read()
-signing_block = '''
-    signingConfigs {
-        create("release") {
-            val props = java.util.Properties()
-            val propsFile = rootProject.file("key.properties")
-            if (propsFile.exists()) {
-                props.load(java.io.FileInputStream(propsFile))
-                storeFile = file(props["storeFile"] as String)
-                storePassword = props["storePassword"] as String
-                keyAlias = props["keyAlias"] as String
-                keyPassword = props["keyPassword"] as String
-            }
-        }
-    }
-'''
-m = re.search(r'android\s*\{', s)
-if m:
-    s = s[:m.end()] + signing_block + s[m.end():]
-s = re.sub(
-    r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
-    'signingConfig = signingConfigs.getByName("release")',
-    s
-)
-with open(p, 'w', encoding='utf-8') as f:
-    f.write(s)
-print('build.gradle.kts patched for release signing')
-PY_EOF
-          else
-            echo "build.gradle.kts not found; assuming older Groovy gradle. Release signing must be configured manually."
-            exit 1
-          fi
+          python3 .github/android-native/patch_gradle.py
 
       - name: Install dependencies
         run: flutter pub get

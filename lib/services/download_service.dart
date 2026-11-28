@@ -157,9 +157,10 @@ class DownloadService {
       final totalBytes =
           contentLength > 0 ? contentLength + existingSize : -1;
 
-      sink = partFile.openWrite(
+      final outSink = partFile.openWrite(
         mode: isPartial ? FileMode.append : FileMode.write,
       );
+      sink = outSink;
 
       var received = existingSize;
       onProgress?.call(
@@ -170,12 +171,12 @@ class DownloadService {
 
       await for (final chunk in streamedResp.stream) {
         if (cancelToken?.cancelled == true) {
-          await sink.flush();
-          await sink.close();
+          await outSink.flush();
+          await outSink.close();
           sink = null;
           return DownloadResult.cancelled();
         }
-        sink.add(chunk);
+        outSink.add(chunk);
         received += chunk.length;
         onProgress?.call(
           received,
@@ -184,8 +185,8 @@ class DownloadService {
         );
       }
 
-      await sink.flush();
-      await sink.close();
+      await outSink.flush();
+      await outSink.close();
       sink = null;
 
       if (totalBytes > 0 && received < totalBytes) {
