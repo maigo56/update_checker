@@ -17,6 +17,8 @@ from pathlib import Path
 
 GRADLE_KTS = Path("android/app/build.gradle.kts")
 GRADLE_GROOVY = Path("android/app/build.gradle")
+ROOT_GRADLE_KTS = Path("android/build.gradle.kts")
+ROOT_GRADLE_GROOVY = Path("android/build.gradle")
 KEY_PROPS = Path("android/key.properties")
 
 SIGNING_BLOCK_KTS = '''
@@ -54,6 +56,42 @@ SIGNING_BLOCK_GROOVY = '''
             }
         }
     }
+'''
+
+FORCE_COMPILE_SDK_KTS = '''
+// force_compile_sdk_36
+subprojects {
+    afterEvaluate {
+        val androidExt = project.extensions.findByName("android")
+        if (androidExt != null) {
+            val intType = Int::class.javaPrimitiveType
+            val method = androidExt.javaClass.methods.firstOrNull {
+                it.name == "compileSdkVersion" &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == intType
+            }
+            try {
+                method?.invoke(androidExt, 36)
+            } catch (_: Throwable) {}
+        }
+    }
+}
+'''
+
+FORCE_COMPILE_SDK_GROOVY = '''
+// force_compile_sdk_36
+subprojects {
+    afterEvaluate { proj ->
+        def ext = proj.extensions.findByName('android')
+        if (ext != null) {
+            try {
+                ext.compileSdkVersion(36)
+            } catch (Throwable t) {
+                try { ext.compileSdkVersion = 36 } catch (Throwable t2) {}
+            }
+        }
+    }
+}
 '''
 
 DESUGARING_DEP = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
@@ -188,6 +226,33 @@ def patch_groovy() -> None:
     print(f"Patched {GRADLE_GROOVY}")
 
 
+def force_compile_sdk() -> None:
+    target = None
+    snippet = None
+    marker = "// force_compile_sdk_36"
+    if ROOT_GRADLE_KTS.exists():
+        target = ROOT_GRADLE_KTS
+        snippet = FORCE_COMPILE_SDK_KTS
+    elif ROOT_GRADLE_GROOVY.exists():
+        target = ROOT_GRADLE_GROOVY
+        snippet = FORCE_COMPILE_SDK_GROOVY
+    if target is None:
+        print(
+            "WARNING: root gradle file not found; skip force_compile_sdk.",
+            file=sys.stderr,
+        )
+        return
+    text = target.read_text(encoding="utf-8")
+    if marker in text:
+        print("force_compile_sdk already applied; skip.")
+        return
+    text = text.rstrip() + "\n\n" + snippet + "\n"
+    target.write_text(text, encoding="utf-8")
+    print(
+        f"Patched {target} to force compileSdk 36 for all subprojects."
+    )
+
+
 def main() -> None:
     if GRADLE_KTS.exists():
         patch_kts()
@@ -197,6 +262,7 @@ def main() -> None:
         fail(
             "neither android/app/build.gradle.kts nor android/app/build.gradle found"
         )
+    force_compile_sdk()
     print("Done.")
 
 
