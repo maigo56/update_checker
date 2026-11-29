@@ -44,7 +44,8 @@ jobs:
           mkdir -p android/app/src/main/res/xml
           cp .github/android-native/file_paths.xml android/app/src/main/res/xml/file_paths.xml
           cp .github/android-native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          echo "Native files injected."
+          printf '\nandroid.r8.proguardAndroidTxt.disallowed=false\n' >> android/gradle.properties
+          echo "Native files injected; R8 proguard check relaxed for flutter_inappwebview."
 
       - name: Setup release signing (if keystore secrets present)
         shell: bash
