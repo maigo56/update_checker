@@ -34,22 +34,30 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
-      - name: Package portable zip
+      - name: Verify build output
         shell: pwsh
         run: |
           $src = "build/windows/x64/runner/Release"
           if (-not (Test-Path $src)) { throw "Build output not found: $src" }
-          $out = "update_checker-windows-portable.zip"
-          Compress-Archive -Path "$src/*" -DestinationPath $out -Force
+          Get-ChildItem -Path $src | Select-Object Name, Length
 
-      - name: Upload portable zip
+      - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: update_checker-windows-portable
-          path: update_checker-windows-portable.zip
+          path: build/windows/x64/runner/Release/*
           if-no-files-found: error
 
       - name: Attach to release (tag push only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $src = "build/windows/x64/runner/Release"
+          $zip = "update_checker-windows-portable.zip"
+          Compress-Archive -Path "$src/*" -DestinationPath $zip -Force
+          echo "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Upload release asset
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:

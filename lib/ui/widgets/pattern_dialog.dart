@@ -32,7 +32,6 @@ class _PatternDialogState extends State<PatternDialog> {
   late Extractor _draft;
   late TextEditingController _regexCtrl;
 
-  // 每条裁剪规则的输入文本控制器，与 _draft.trimRules 一一对应。
   final List<TextEditingController> _trimCtrls = [];
 
   @override
@@ -86,7 +85,7 @@ class _PatternDialogState extends State<PatternDialog> {
     });
   }
 
-  /// 当前模式下的完整提取器（含从输入框同步来的裁剪规则文本）。
+  /// 当前模式下构造完整提取器（含从输入框同步来的裁剪规则文本）。
   Extractor _buildExtractor() {
     final e = Extractor(
       mode: _draft.mode,
@@ -107,17 +106,6 @@ class _PatternDialogState extends State<PatternDialog> {
       if (e.regexPattern.trim().isEmpty) {
         _snack('请先填写正则表达式');
         return;
-      }
-    } else {
-      if (e.trimRules.isEmpty) {
-        _snack('请至少添加一条裁剪规则');
-        return;
-      }
-      for (var i = 0; i < e.trimRules.length; i++) {
-        if (e.trimRules[i].pattern.trim().isEmpty) {
-          _snack('第 ${i + 1} 条裁剪规则的匹配文本不能为空');
-          return;
-        }
       }
     }
     final preview = e.extract(widget.sourceText);
@@ -180,7 +168,7 @@ class _PatternDialogState extends State<PatternDialog> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surfaceVariant,
+                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: SelectableText(
@@ -294,8 +282,6 @@ class _PatternDialogState extends State<PatternDialog> {
     );
   }
 
-  // ============ 简易匹配区 ============
-
   Widget _buildSimpleSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -311,11 +297,21 @@ class _PatternDialogState extends State<PatternDialog> {
             ),
           ],
         ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            '无规则时匹配全部内容。匹配文本支持通配符：* 表示任意多个字符，? 表示单个字符。',
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context).textTheme.bodySmall?.color,
+            ),
+          ),
+        ),
         if (_draft.trimRules.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Text(
-              '暂无规则，点击「添加规则」开始',
+              '当前无规则，将直接使用上方标签内全部文本。',
               style: TextStyle(
                 fontSize: 12,
                 color: Theme.of(context).disabledColor,
@@ -388,6 +384,7 @@ class _PatternDialogState extends State<PatternDialog> {
                 child: TextField(
                   controller: _trimCtrls[index],
                   style: const TextStyle(fontSize: 12),
+                  onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
                     hintText: '输入文本',
                     isDense: true,
@@ -441,8 +438,6 @@ class _PatternDialogState extends State<PatternDialog> {
     );
   }
 
-  // ============ 正则区 ============
-
   Widget _buildRegexSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,6 +448,7 @@ class _PatternDialogState extends State<PatternDialog> {
           style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
           minLines: 2,
           maxLines: 5,
+          onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
             hintText: '例如：版本[:：]\\s*([0-9.]+)',
             helperText: '优先取第一个捕获组；没有分组则取整个匹配。忽略大小写、多行模式。',
@@ -462,8 +458,6 @@ class _PatternDialogState extends State<PatternDialog> {
       ],
     );
   }
-
-  // ============ 预览 ============
 
   Widget _buildPreview() {
     final extractor = _buildExtractor();

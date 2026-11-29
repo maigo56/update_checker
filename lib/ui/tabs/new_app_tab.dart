@@ -51,6 +51,7 @@ class _NewAppTabState extends State<NewAppTab> {
 
   WebViewBoxController? _browser;
   bool _pageReady = false;
+  bool _hasContent = false;
   bool _busy = false;
   String _currentUrl = '';
 
@@ -98,7 +99,7 @@ class _NewAppTabState extends State<NewAppTab> {
       return;
     }
     setState(() {
-      _pageReady = false;
+      _hasContent = false;
       _currentUrl = url;
     });
     await _browser?.load(url);
@@ -110,11 +111,16 @@ class _NewAppTabState extends State<NewAppTab> {
 
   void _onLoadStop(String url) {
     if (!mounted) return;
+    final isBlank = url.isEmpty || url == 'about:blank';
     setState(() {
-      _pageReady = true;
-      _currentUrl = url;
-      if (_urlCtrl.text.trim().isEmpty || _urlCtrl.text.startsWith('https://')) {
-        _urlCtrl.text = url;
+      if (!isBlank) {
+        _pageReady = true;
+        _hasContent = true;
+        _currentUrl = url;
+        final text = _urlCtrl.text.trim();
+        if (text.isEmpty || text == 'https://' || text == 'about:blank') {
+          _urlCtrl.text = url;
+        }
       }
     });
     _browser?.evalJs(PickerJs.install);
@@ -123,8 +129,12 @@ class _NewAppTabState extends State<NewAppTab> {
   // ============ 拾取流程 ============
 
   Future<void> _startPicking(NewAppField field) async {
-    if (!_pageReady || _browser == null) {
-      _snack('请先加载网页');
+    if (_browser == null) {
+      _snack('浏览器尚未就绪，请稍候');
+      return;
+    }
+    if (!_hasContent) {
+      _snack('请先在上方地址栏输入网址并点击加载');
       return;
     }
     await _browser!.evalJs(PickerJs.install);
@@ -180,20 +190,6 @@ class _NewAppTabState extends State<NewAppTab> {
       return;
     }
 
-    // 保存 selector / nth / textHash
-    if (field == NewAppField.downloadLink) {
-      _rule.downloadLink.base.cssSelector = sel.selector;
-      _rule.downloadLink.base.nth = sel.nth;
-      _rule.downloadLink.base.textHash = fnv1aHash(sel.text);
-    } else {
-      final loc = _fieldLocatorFor(field);
-      if (loc != null) {
-        loc.cssSelector = sel.selector;
-        loc.nth = sel.nth;
-        loc.textHash = fnv1aHash(sel.text);
-      }
-    }
-
     await _stopPicking();
     await _openSideFilter(field, sel);
   }
@@ -224,7 +220,11 @@ class _NewAppTabState extends State<NewAppTab> {
 
     if (result == null) return;
 
+    // 确认后才写入，避免中途取消导致按钮错误显示为已配置。
     if (isDownload) {
+      _rule.downloadLink.base.cssSelector = sel.selector;
+      _rule.downloadLink.base.nth = sel.nth;
+      _rule.downloadLink.base.textHash = fnv1aHash(sel.text);
       _rule.downloadLink.mode = result.mode;
       _rule.downloadLink.selectedAnchorIndex = result.selectedAnchorIndex;
       if (result.mode == DownloadLinkMode.generic) {
@@ -232,7 +232,12 @@ class _NewAppTabState extends State<NewAppTab> {
       }
     } else {
       final loc = _fieldLocatorFor(field);
-      if (loc != null) loc.extractor = result.extractor;
+      if (loc != null) {
+        loc.cssSelector = sel.selector;
+        loc.nth = sel.nth;
+        loc.textHash = fnv1aHash(sel.text);
+        loc.extractor = result.extractor;
+      }
     }
 
     await _recomputePreviews();
@@ -364,12 +369,16 @@ class _NewAppTabState extends State<NewAppTab> {
 
     setState(() => _busy = true);
     try {
+      final cachedVersion = _previewVersion;
+      final cachedUrl = _previewDownloadUrl;
       await _recomputePreviews();
-      if (_previewVersion == null) {
+      final version = _previewVersion ?? cachedVersion;
+      final url = _previewDownloadUrl ?? cachedUrl;
+      if (version == null || version.trim().isEmpty) {
         _snack('版本号提取失败，请检查规则或网页是否已变化');
         return;
       }
-      if (_previewDownloadUrl == null) {
+      if (url == null || url.trim().isEmpty) {
         _snack('下载链接提取失败，请检查规则');
         return;
       }
@@ -616,7 +625,7 @@ class _NewAppTabState extends State<NewAppTab> {
     }
 
     return InkWell(
-      onTap: _pageReady && !_busy ? () => _startPicking(field) : null,
+      onTap: _hasContent && !_busy ? () => _startPicking(field) : null,
       borderRadius: BorderRadius.circular(6),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -652,6 +661,11 @@ class _NewAppTabState extends State<NewAppTab> {
             initialUrl: '',
             onCreated: (ctrl) {
               _browser = ctrl;
+              if (mounted) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) setState(() => _pageReady = true);
+                });
+              }
             },
             onLoadStop: _onLoadStop,
           ),
@@ -662,7 +676,7 @@ class _NewAppTabState extends State<NewAppTab> {
               color: Colors.white.withAlpha(200),
               child: const Center(
                 child: Text(
-                  '请输入网址并点击加载',
+                  '正在初始化浏览器…',
                   style: TextStyle(fontSize: 13),
                 ),
               ),

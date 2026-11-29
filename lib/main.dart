@@ -18,6 +18,7 @@ Future<void> main() async {
       center: true,
       title: 'update_checker',
     );
+    await windowManager.setPreventClose(true);
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();
       await windowManager.focus();

@@ -368,9 +368,12 @@ class _SideFilterPanelState extends State<SideFilterPanel> {
               Expanded(
                 child: Text(
                   configured
-                      ? '已配置（${e!.mode == ExtractMode.regex ? '正则' : '简易'}匹配，'
-                          '${e.mode == ExtractMode.regex ? e.regexPattern : '${e.trimRules.length} 条裁剪规则'}）'
-                      : '尚未配置',
+                      ? (e!.mode == ExtractMode.regex
+                          ? '已配置（正则匹配）'
+                          : (e.trimRules.isEmpty
+                              ? '已配置（简易匹配，取全部文本）'
+                              : '已配置（简易匹配，${e.trimRules.length} 条裁剪规则）'))
+                      : '尚未配置（点击右侧「配置」开始）',
                   style: const TextStyle(fontSize: 12),
                 ),
               ),

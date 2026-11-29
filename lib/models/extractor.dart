@@ -27,6 +27,11 @@ KeepSide keepSideFromString(String? s) =>
     s == 'right' ? KeepSide.right : KeepSide.left;
 
 /// 单条裁剪规则。
+///
+/// [pattern] 支持两个通配符：
+/// - `*` 匹配任意多个字符（含 0 个）
+/// - `?` 匹配单个字符
+/// 不含通配符时按精确文本匹配（与旧行为一致）。
 class TrimRule {
   MatchDirection direction;
   bool containsMatch;
@@ -61,15 +66,57 @@ class TrimRule {
         pattern: pattern,
       );
 
-  /// 对输入应用本规则。未匹配到视为失败。
+  bool get _hasWildcard => pattern.contains('*') || pattern.contains('?');
+
+  static String _escapeChar(String ch) {
+    const specials = r'\^$.|+()[]{}';
+    if (specials.contains(ch)) return '\\$ch';
+    return ch;
+  }
+
+  static RegExp _wildcardToRegex(String pattern) {
+    final buf = StringBuffer();
+    for (var i = 0; i < pattern.length; i++) {
+      final ch = pattern[i];
+      if (ch == '*') {
+        buf.write('.*');
+      } else if (ch == '?') {
+        buf.write('.');
+      } else {
+        buf.write(_escapeChar(ch));
+      }
+    }
+    return RegExp(buf.toString());
+  }
+
+  /// 对输入应用本规则。
+  ///
+  /// - [pattern] 为空时视为「不做裁剪」，原样返回输入。
+  /// - 未匹配到时返回失败。
   ExtractResult apply(String input) {
-    if (pattern.isEmpty) return const ExtractResult.fail('匹配文本为空');
-    final idx = direction == MatchDirection.leftToRight
-        ? input.indexOf(pattern)
-        : input.lastIndexOf(pattern);
-    if (idx < 0) return const ExtractResult.fail('未匹配到输入文本');
-    final start = idx;
-    final end = idx + pattern.length;
+    if (pattern.isEmpty) return ExtractResult.ok(input);
+
+    int start;
+    int end;
+
+    if (!_hasWildcard) {
+      final idx = direction == MatchDirection.leftToRight
+          ? input.indexOf(pattern)
+          : input.lastIndexOf(pattern);
+      if (idx < 0) return const ExtractResult.fail('未匹配到输入文本');
+      start = idx;
+      end = idx + pattern.length;
+    } else {
+      final re = _wildcardToRegex(pattern);
+      final matches = re.allMatches(input).toList();
+      if (matches.isEmpty) return const ExtractResult.fail('未匹配到输入文本');
+      final m = direction == MatchDirection.leftToRight
+          ? matches.first
+          : matches.last;
+      start = m.start;
+      end = m.end;
+    }
+
     if (keepSide == KeepSide.left) {
       return ExtractResult.ok(
         containsMatch ? input.substring(0, end) : input.substring(0, start),
@@ -133,12 +180,18 @@ class Extractor {
         trimRules: trimRules.map((e) => e.copy()).toList(),
       );
 
+  /// 简易模式下是否配置了任何裁剪规则。
+  bool get hasTrimRules => trimRules.isNotEmpty;
+
   /// 对原始输入应用当前匹配器。
+  ///
+  /// 简易模式下若没有任何裁剪规则，视为「匹配全部内容」，原样返回。
   ExtractResult extract(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       return const ExtractResult.fail('输入内容为空');
     }
+
     if (mode == ExtractMode.regex) {
       if (regexPattern.isEmpty) {
         return const ExtractResult.fail('正则表达式为空');
@@ -155,6 +208,12 @@ class Extractor {
         return ExtractResult.fail('正则语法错误：$e');
       }
     }
+
+    // 简易模式：无规则 -> 匹配全部
+    if (trimRules.isEmpty) {
+      return ExtractResult.ok(trimmed);
+    }
+
     var current = trimmed;
     for (var i = 0; i < trimRules.length; i++) {
       final r = trimRules[i].apply(current);
@@ -176,6 +235,10 @@ class Extractor {
       steps.add(r.ok ? '正则结果：${r.value}' : '正则失败：${r.error}');
       return steps;
     }
+    if (trimRules.isEmpty) {
+      steps.add('无裁剪规则，原样返回');
+      return steps;
+    }
     for (var i = 0; i < trimRules.length; i++) {
       final r = trimRules[i].apply(current);
       if (!r.ok) {
@@ -189,12 +252,15 @@ class Extractor {
   }
 }
 
-/// 便捷函数：判断一个 Extractor 是否至少配置了一条可用规则。
+/// 判断一个 Extractor 是否可用于确认。
+///
+/// - 正则模式：必须有非空表达式
+/// - 简易模式：始终可用（无规则 = 原样返回）
 bool extractorIsUsable(Extractor e) {
   if (e.mode == ExtractMode.regex) {
     return e.regexPattern.isNotEmpty;
   }
-  return e.trimRules.isNotEmpty;
+  return true;
 }
 
 /// 简单 FNV-1a 字符串哈希，供规则兜底校验用。

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -59,10 +60,15 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
   Future<void> _setupWindowsTray() async {
     windowManager.addListener(this);
     trayManager.addListener(this);
-    try {
-      await trayManager.setIcon('assets/tray_icon.ico');
-    } catch (e) {
-      debugPrint('托盘图标设置失败（assets/tray_icon.ico 可能不存在）：$e');
+    final iconPath = await _resolveTrayIconPath();
+    if (iconPath != null) {
+      try {
+        await trayManager.setIcon(iconPath);
+      } catch (e) {
+        debugPrint('托盘图标设置失败：$e');
+      }
+    } else {
+      debugPrint('无法解析托盘图标，托盘可能显示为空白');
     }
     try {
       await trayManager.setToolTip('update_checker');
@@ -74,6 +80,55 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
     } catch (e) {
       debugPrint('托盘菜单设置失败：$e');
     }
+  }
+
+  /// 依次尝试：
+  /// 1. 打包进来的 assets/tray_icon.ico（用户放了并声明 assets 时）
+  /// 2. Flutter 打包路径 data/flutter_assets/assets/tray_icon.ico
+  /// 3. 从当前 exe 提取关联图标到临时文件（等同任务栏图标）
+  /// 都失败则返回 null。
+  Future<String?> _resolveTrayIconPath() async {
+    final candidates = <String>[
+      'assets/tray_icon.ico',
+      'data/flutter_assets/assets/tray_icon.ico',
+    ];
+    for (final c in candidates) {
+      try {
+        if (await File(c).exists()) return c;
+      } catch (_) {}
+    }
+    try {
+      final exe = Platform.resolvedExecutable;
+      final tempDir = Directory.systemTemp.path;
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final tmp = p.join(tempDir, 'uc_tray_$stamp.ico');
+      final escapedExe = exe.replaceAll("'", "''");
+      final escapedTmp = tmp.replaceAll("'", "''");
+      final ps = '''
+Add-Type -AssemblyName System.Drawing
+\$ico = [System.Drawing.Icon]::ExtractAssociatedIcon('$escapedExe')
+if (\$ico) {
+  \$fs = [System.IO.File]::Create('$escapedTmp')
+  \$ico.Save(\$fs)
+  \$fs.Close()
+}
+''';
+      final r = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          ps,
+        ],
+      );
+      if (r.exitCode == 0 && await File(tmp).exists()) return tmp;
+    } catch (e) {
+      debugPrint('从 exe 提取托盘图标失败：$e');
+    }
+    return null;
   }
 
   @override

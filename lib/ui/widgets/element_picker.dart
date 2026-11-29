@@ -8,19 +8,13 @@ import '../theme.dart';
 /// ```
 ///     ↑
 /// ←  ↓  →
-///     √
+///    √确认
 /// ```
-/// 通过 [GlobalKey<ElementPickerOverlayState>] 可在父组件调用 [flashInvalid]
-/// 让整个浮层短暂红一下，提示用户「此方向没有可移动的目标」。
+/// 顶部「正在定位：xxx」文字可按住拖动，把整个浮层移到别处，避免遮挡目标。
 class ElementPickerOverlay extends StatefulWidget {
   final bool visible;
-
-  /// 当前正在定位的字段名（仅用于展示，例如「正在定位：版本号」）。
   final String fieldLabel;
-
-  /// 当前选中元素的 CSS 选择器（展示用，可空）。
   final String? currentSelector;
-
   final VoidCallback onParent;
   final VoidCallback onFirstChild;
   final VoidCallback onPrev;
@@ -49,6 +43,9 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
     with SingleTickerProviderStateMixin {
   late AnimationController _flashCtrl;
 
+  /// 用户拖动后的绝对位置；null 表示停在默认的右下角。
+  Offset? _pos;
+
   @override
   void initState() {
     super.initState();
@@ -64,75 +61,97 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
     super.dispose();
   }
 
-  /// 父组件在「该方向没有可移动目标」时调用，让浮层红一下。
   void flashInvalid() {
     _flashCtrl.forward(from: 0).then((_) => _flashCtrl.reverse());
+  }
+
+  void _onDragStart(DragStartDetails d) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box != null) {
+      _pos = box.localToGlobal(Offset.zero);
+    }
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    setState(() {
+      _pos = (_pos ?? Offset.zero) + d.delta;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     if (!widget.visible) return const SizedBox.shrink();
 
-    return Positioned(
-      right: 16,
-      bottom: 16,
-      child: AnimatedBuilder(
-        animation: _flashCtrl,
-        builder: (ctx, _) {
-          final flashAmount = Curves.easeOut.transform(_flashCtrl.value);
-          final borderColor = Color.lerp(
-            Colors.white.withAlpha(60),
-            AppTheme.error,
-            flashAmount,
-          )!;
+    final child = AnimatedBuilder(
+      animation: _flashCtrl,
+      builder: (ctx, _) {
+        final flashAmount = Curves.easeOut.transform(_flashCtrl.value);
+        final borderColor = Color.lerp(
+          Colors.white.withAlpha(60),
+          AppTheme.error,
+          flashAmount,
+        )!;
 
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withAlpha(140),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor, width: 1.5),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildTopLabel(),
-                const SizedBox(height: 4),
-                _buildArrowButton(
-                  icon: AppIcons.arrowUp,
-                  tooltip: '选中父级标签（↑ / W）',
-                  onTap: widget.onParent,
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.black.withAlpha(140),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor, width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 拖动区：标题文字
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: _onDragStart,
+                onPanUpdate: _onDragUpdate,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.move,
+                  child: _buildTopLabel(),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildArrowButton(
-                      icon: AppIcons.arrowLeft,
-                      tooltip: '选中前一个同级（← / A）',
-                      onTap: widget.onPrev,
-                    ),
-                    const SizedBox(width: 4),
-                    _buildArrowButton(
-                      icon: AppIcons.arrowDown,
-                      tooltip: '进入第一个子级（↓ / S）',
-                      onTap: widget.onFirstChild,
-                    ),
-                    const SizedBox(width: 4),
-                    _buildArrowButton(
-                      icon: AppIcons.arrowRight,
-                      tooltip: '选中后一个同级（→ / D）',
-                      onTap: widget.onNext,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                _buildConfirmButton(),
-              ],
-            ),
-          );
-        },
-      ),
+              ),
+              const SizedBox(height: 4),
+              _buildArrowButton(
+                icon: AppIcons.arrowUp,
+                tooltip: '选中父级标签（↑ / W）',
+                onTap: widget.onParent,
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildArrowButton(
+                    icon: AppIcons.arrowLeft,
+                    tooltip: '选中前一个同级（← / A）',
+                    onTap: widget.onPrev,
+                  ),
+                  const SizedBox(width: 4),
+                  _buildArrowButton(
+                    icon: AppIcons.arrowDown,
+                    tooltip: '进入第一个子级（↓ / S）',
+                    onTap: widget.onFirstChild,
+                  ),
+                  const SizedBox(width: 4),
+                  _buildArrowButton(
+                    icon: AppIcons.arrowRight,
+                    tooltip: '选中后一个同级（→ / D）',
+                    onTap: widget.onNext,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              _buildConfirmButton(),
+            ],
+          ),
+        );
+      },
     );
+
+    if (_pos == null) {
+      return Positioned(right: 16, bottom: 16, child: child);
+    }
+    return Positioned(left: _pos!.dx, top: _pos!.dy, child: child);
   }
 
   Widget _buildTopLabel() {
@@ -140,13 +159,24 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(
-          '正在定位：${widget.fieldLabel}',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.drag_indicator,
+              size: 12,
+              color: Colors.white70,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '正在定位：${widget.fieldLabel}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
         if (sel != null && sel.isNotEmpty)
           ConstrainedBox(
@@ -192,7 +222,7 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
 
   Widget _buildConfirmButton() {
     return Tooltip(
-      message: '确认此元素（√）',
+      message: '确认此元素',
       child: Material(
         color: AppTheme.primary.withAlpha(220),
         borderRadius: BorderRadius.circular(6),
@@ -202,20 +232,15 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
           child: SizedBox(
             width: 108,
             height: 32,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                Icon(AppIcons.check, color: Colors.white, size: 18),
-                SizedBox(width: 4),
-                Text(
-                  '√',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
+            child: Center(
+              child: Text(
+                '√ 确认',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
                 ),
-              ],
+              ),
             ),
           ),
         ),

@@ -82,8 +82,8 @@ class WindowsWebViewBoxState extends State<WindowsWebViewBox> {
   @override
   Widget build(BuildContext context) {
     final trimmed = widget.initialUrl.trim();
-    final initialRequest =
-        trimmed.isEmpty ? null : URLRequest(url: WebUri(trimmed));
+    final effectiveUrl = trimmed.isEmpty ? 'about:blank' : trimmed;
+    final initialRequest = URLRequest(url: WebUri(effectiveUrl));
 
     return Stack(
       children: [
