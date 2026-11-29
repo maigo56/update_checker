@@ -61,18 +61,22 @@ SIGNING_BLOCK_GROOVY = '''
 FORCE_COMPILE_SDK_KTS = '''
 // force_compile_sdk_36
 subprojects {
-    afterEvaluate {
-        val androidExt = project.extensions.findByName("android")
-        if (androidExt != null) {
-            val intType = Int::class.javaPrimitiveType
-            val method = androidExt.javaClass.methods.firstOrNull {
-                it.name == "compileSdkVersion" &&
+    plugins.withId("com.android.base") {
+        val androidExt = extensions.findByName("android") ?: return@withId
+        val intType = Int::class.javaPrimitiveType
+        val setters = listOf("compileSdkVersion", "setCompileSdk", "setCompileSdkVersion")
+        for (name in setters) {
+            val m = androidExt.javaClass.methods.firstOrNull {
+                it.name == name &&
                     it.parameterTypes.size == 1 &&
                     it.parameterTypes[0] == intType
             }
-            try {
-                method?.invoke(androidExt, 36)
-            } catch (_: Throwable) {}
+            if (m != null) {
+                try {
+                    m.invoke(androidExt, 36)
+                    return@withId
+                } catch (_: Throwable) {}
+            }
         }
     }
 }
@@ -80,8 +84,8 @@ subprojects {
 
 FORCE_COMPILE_SDK_GROOVY = '''
 // force_compile_sdk_36
-subprojects {
-    afterEvaluate { proj ->
+subprojects { proj ->
+    proj.plugins.withId('com.android.base') {
         def ext = proj.extensions.findByName('android')
         if (ext != null) {
             try {
