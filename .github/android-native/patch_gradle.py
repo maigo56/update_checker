@@ -27,12 +27,17 @@ SIGNING_BLOCK_KTS = '''
         create("release") {
             val propsFile = rootProject.file("key.properties")
             if (propsFile.exists()) {
-                val props = java.util.Properties()
-                props.load(java.io.FileInputStream(propsFile))
-                storeFile = file(props["storeFile"] as String)
-                storePassword = props["storePassword"] as String
-                keyAlias = props["keyAlias"] as String
-                keyPassword = props["keyPassword"] as String
+                val props = mutableMapOf<String, String>()
+                propsFile.readLines().forEach { line ->
+                    val idx = line.indexOf('=')
+                    if (idx > 0) {
+                        props[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+                    }
+                }
+                storeFile = file(props["storeFile"] ?: "upload-keystore.jks")
+                storePassword = props["storePassword"]
+                keyAlias = props["keyAlias"]
+                keyPassword = props["keyPassword"]
             }
         }
     }
@@ -72,11 +77,6 @@ def inject_signing_block(text: str, block: str, has_release) -> str:
 
     insert_at = m.end()
     patched = text[:insert_at] + block + text[insert_at:]
-
-    # Kotlin DSL 不会自动导入 java.*，需显式 import。
-    if "import java.util.Properties" not in patched:
-        patched = "import java.util.Properties\nimport java.io.FileInputStream\n\n" + patched
-        print("Injected Java imports for Properties / FileInputStream.")
 
     return patched
 
