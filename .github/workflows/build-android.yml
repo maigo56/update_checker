@@ -66,8 +66,7 @@ jobs:
             echo "::warning::Keystore secrets not configured. Building debug-signed APK."
           fi
 
-      - name: Configure gradle for release signing
-        if: env.SIGNING == 'release'
+      - name: Configure gradle (signing + desugaring)
         shell: bash
         run: |
           python3 .github/android-native/patch_gradle.py
