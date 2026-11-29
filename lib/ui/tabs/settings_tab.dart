@@ -154,7 +154,7 @@ class _SettingsTabState extends State<SettingsTab> {
   // ============ 下载位置 ============
 
   Future<void> _pickDownloadDir() async {
-    final dir = await FilePicker.platform.getDirectoryPath(
+    final dir = await FilePicker.getDirectoryPath(
       dialogTitle: '选择默认下载位置',
       initialDirectory: _downloadDirCtrl.text,
     );
@@ -165,7 +165,7 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   Future<void> _pickDefaultExtractDir() async {
-    final dir = await FilePicker.platform.getDirectoryPath(
+    final dir = await FilePicker.getDirectoryPath(
       dialogTitle: '选择默认解压位置',
       initialDirectory: _extractDirCtrl.text,
     );

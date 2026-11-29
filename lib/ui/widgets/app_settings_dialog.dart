@@ -611,7 +611,7 @@ class _AppSettingsDialogState extends State<AppSettingsDialog> {
   // ============ 文件选择 ============
 
   Future<void> _pickExtractDir() async {
-    final dir = await FilePicker.platform.getDirectoryPath(
+    final dir = await FilePicker.getDirectoryPath(
       dialogTitle: '选择解压目标目录',
       initialDirectory: _extractDirCtrl.text,
     );
@@ -619,13 +619,13 @@ class _AppSettingsDialogState extends State<AppSettingsDialog> {
   }
 
   Future<void> _pickExeFile() async {
-    final result = await FilePicker.platform.pickFiles(
+    final files = await FilePicker.pickFiles(
       dialogTitle: '选择 exe 文件',
       type: FileType.custom,
       allowedExtensions: ['exe'],
     );
-    if (result == null || result.files.isEmpty) return;
-    final p = result.files.first.path;
+    if (files.isEmpty) return;
+    final p = files.first.path;
     if (p != null) setState(() => _exePathCtrl.text = p);
   }
 }

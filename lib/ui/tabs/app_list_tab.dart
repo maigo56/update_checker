@@ -347,7 +347,7 @@ class _AppListTabState extends State<AppListTab> {
               ),
               OutlinedButton(
                 onPressed: () async {
-                  final dir = await FilePicker.platform.getDirectoryPath(
+                  final dir = await FilePicker.getDirectoryPath(
                     dialogTitle: '选择解压目标目录',
                     initialDirectory: targetDir,
                   );
@@ -388,7 +388,7 @@ class _AppListTabState extends State<AppListTab> {
     if (settings.downloadDir.trim().isNotEmpty) {
       return settings.downloadDir.trim();
     }
-    final dir = await FilePicker.platform.getDirectoryPath(
+    final dir = await FilePicker.getDirectoryPath(
       dialogTitle: '选择下载保存位置',
     );
     if (dir == null) return null;
@@ -399,7 +399,7 @@ class _AppListTabState extends State<AppListTab> {
   }
 
   Future<void> _pickDownloadDir(StorageService storage) async {
-    final dir = await FilePicker.platform.getDirectoryPath(
+    final dir = await FilePicker.getDirectoryPath(
       dialogTitle: '选择下载保存位置',
       initialDirectory: storage.settings.downloadDir,
     );
