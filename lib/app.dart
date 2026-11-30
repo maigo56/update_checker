@@ -73,7 +73,7 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
     try {
       await trayManager.setToolTip('update_checker');
       await trayManager.setContextMenu(Menu(items: [
-        MenuItem(key: 'show', label: '打开主界面'),
+        MenuItem(key: 'toggle', label: '显示/隐藏主界面'),
         MenuItem.separator(),
         MenuItem(key: 'exit', label: '退出'),
       ]));
@@ -152,9 +152,14 @@ if (\$ico) {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
-    if (menuItem.key == 'show') {
-      await windowManager.show();
-      await windowManager.focus();
+    if (menuItem.key == 'toggle') {
+      final visible = await windowManager.isVisible();
+      if (visible) {
+        await windowManager.hide();
+      } else {
+        await windowManager.show();
+        await windowManager.focus();
+      }
     } else if (menuItem.key == 'exit') {
       await windowManager.destroy();
     }
@@ -216,22 +221,24 @@ if (\$ico) {
     ];
 
     return Scaffold(
-      body: Column(
-        children: [
-          _TabBar(
-            currentIndex: _currentIndex,
-            newTabIds: _newTabIds,
-            onSelect: (i) => setState(() => _currentIndex = i),
-            onAdd: _openNewAppTab,
-            onClose: _closeNewAppTab,
-          ),
-          Expanded(
-            child: IndexedStack(
-              index: _currentIndex.clamp(0, _totalTabs - 1),
-              children: pages,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _TabBar(
+              currentIndex: _currentIndex,
+              newTabIds: _newTabIds,
+              onSelect: (i) => setState(() => _currentIndex = i),
+              onAdd: _openNewAppTab,
+              onClose: _closeNewAppTab,
             ),
-          ),
-        ],
+            Expanded(
+              child: IndexedStack(
+                index: _currentIndex.clamp(0, _totalTabs - 1),
+                children: pages,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

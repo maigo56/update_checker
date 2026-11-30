@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// 网页右下角的半透明方向键浮层。
+/// 网页上的元素拾取浮层。
 ///
 /// 布局：
 /// ```
@@ -10,7 +10,8 @@ import '../theme.dart';
 /// ←  ↓  →
 ///    √确认
 /// ```
-/// 顶部「正在定位：xxx」文字可按住拖动，把整个浮层移到别处，避免遮挡目标。
+/// 顶部「正在定位：xxx」可按住拖动整个浮层；坐标使用相对父 Stack 的局部坐标，
+/// 不会跳变、不会移出边界。
 class ElementPickerOverlay extends StatefulWidget {
   final bool visible;
   final String fieldLabel;
@@ -41,10 +42,16 @@ class ElementPickerOverlay extends StatefulWidget {
 
 class ElementPickerOverlayState extends State<ElementPickerOverlay>
     with SingleTickerProviderStateMixin {
+  static const double _panelW = 220;
+  static const double _panelH = 220;
+
   late AnimationController _flashCtrl;
 
-  /// 用户拖动后的绝对位置；null 表示停在默认的右下角。
+  /// 用户拖动后的位置（相对父 Stack 左上角）。null 表示使用默认右下角。
   Offset? _pos;
+
+  /// 每次 build 时记录当前实际显示位置，供拖动累加使用。
+  Offset _currentPos = Offset.zero;
 
   @override
   void initState() {
@@ -65,24 +72,41 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
     _flashCtrl.forward(from: 0).then((_) => _flashCtrl.reverse());
   }
 
-  void _onDragStart(DragStartDetails d) {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box != null) {
-      _pos = box.localToGlobal(Offset.zero);
-    }
-  }
-
   void _onDragUpdate(DragUpdateDetails d) {
-    setState(() {
-      _pos = (_pos ?? Offset.zero) + d.delta;
-    });
+    setState(() => _pos = _currentPos + d.delta);
   }
 
   @override
   Widget build(BuildContext context) {
     if (!widget.visible) return const SizedBox.shrink();
+    return Positioned.fill(
+      child: LayoutBuilder(builder: (ctx, c) {
+        final w = c.maxWidth;
+        final h = c.maxHeight;
+        final pos = _pos ?? Offset(w - _panelW - 16, h - _panelH - 16);
+        _currentPos = pos;
+        final maxX = (w - _panelW).clamp(0.0, double.infinity);
+        final maxY = (h - _panelH).clamp(0.0, double.infinity);
+        final clamped = Offset(
+          pos.dx.clamp(0.0, maxX),
+          pos.dy.clamp(0.0, maxY),
+        );
+        return Stack(
+          children: [
+            Positioned(
+              left: clamped.dx,
+              top: clamped.dy,
+              width: _panelW,
+              child: _buildPanel(),
+            ),
+          ],
+        );
+      }),
+    );
+  }
 
-    final child = AnimatedBuilder(
+  Widget _buildPanel() {
+    return AnimatedBuilder(
       animation: _flashCtrl,
       builder: (ctx, _) {
         final flashAmount = Curves.easeOut.transform(_flashCtrl.value);
@@ -102,10 +126,8 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 拖动区：标题文字
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPanStart: _onDragStart,
                 onPanUpdate: _onDragUpdate,
                 child: MouseRegion(
                   cursor: SystemMouseCursors.move,
@@ -147,11 +169,6 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
         );
       },
     );
-
-    if (_pos == null) {
-      return Positioned(right: 16, bottom: 16, child: child);
-    }
-    return Positioned(left: _pos!.dx, top: _pos!.dy, child: child);
   }
 
   Widget _buildTopLabel() {
@@ -168,29 +185,31 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
               color: Colors.white70,
             ),
             const SizedBox(width: 4),
-            Text(
-              '正在定位：${widget.fieldLabel}',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
+            Expanded(
+              child: Text(
+                '正在定位：${widget.fieldLabel}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ),
         if (sel != null && sel.isNotEmpty)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 220),
-            child: Text(
-              sel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: Colors.white.withAlpha(180),
-                fontSize: 10,
-                fontFamily: 'monospace',
-              ),
+          Text(
+            sel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: Colors.white.withAlpha(180),
+              fontSize: 10,
+              fontFamily: 'monospace',
             ),
           ),
       ],
@@ -229,13 +248,13 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: widget.onConfirm,
-          child: SizedBox(
+          child: const SizedBox(
             width: 108,
             height: 32,
             child: Center(
               child: Text(
                 '√ 确认',
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
                   fontSize: 13,
                   fontWeight: FontWeight.bold,

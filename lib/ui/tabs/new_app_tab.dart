@@ -52,6 +52,9 @@ class _NewAppTabState extends State<NewAppTab> {
   WebViewBoxController? _browser;
   bool _pageReady = false;
   bool _hasContent = false;
+  int _loadingProgress = 0;
+  bool _loading = false;
+  bool _locateExpanded = false;
   bool _busy = false;
   String _currentUrl = '';
 
@@ -101,6 +104,8 @@ class _NewAppTabState extends State<NewAppTab> {
     setState(() {
       _hasContent = false;
       _currentUrl = url;
+      _loading = true;
+      _loadingProgress = 0;
     });
     await _browser?.load(url);
   }
@@ -113,6 +118,8 @@ class _NewAppTabState extends State<NewAppTab> {
     if (!mounted) return;
     final isBlank = url.isEmpty || url == 'about:blank';
     setState(() {
+      _loading = false;
+      _loadingProgress = 100;
       if (!isBlank) {
         _pageReady = true;
         _hasContent = true;
@@ -517,7 +524,7 @@ class _NewAppTabState extends State<NewAppTab> {
 
   Widget _buildAddressBar(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
+    final bar = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -542,7 +549,7 @@ class _NewAppTabState extends State<NewAppTab> {
           IconButton(
             tooltip: '加载 / 刷新',
             iconSize: 20,
-            onPressed: _pageReady ? _refresh : _loadUrl,
+            onPressed: _hasContent ? _refresh : _loadUrl,
             icon: const Icon(AppIcons.refresh),
           ),
           const SizedBox(width: 6),
@@ -554,52 +561,109 @@ class _NewAppTabState extends State<NewAppTab> {
         ],
       ),
     );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        bar,
+        if (_loading)
+          LinearProgressIndicator(
+            value: _loadingProgress > 0 && _loadingProgress < 100
+                ? _loadingProgress / 100
+                : null,
+            minHeight: 2,
+          ),
+      ],
+    );
   }
 
   Widget _buildLocateBar(BuildContext context) {
     final theme = Theme.of(context);
+
+    final requiredButtons = <Widget>[
+      _locateButton(NewAppField.appName, required: true),
+      _locateButton(NewAppField.version, required: true),
+      _locateButton(NewAppField.downloadLink, required: true),
+    ];
+    final optionalButtons = <Widget>[
+      _locateButton(NewAppField.updateDate),
+      _locateButton(NewAppField.sha256),
+      _locateButton(NewAppField.fileSize),
+    ];
+
     return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            _locateButton(NewAppField.appName, required: true),
-            const SizedBox(width: 4),
-            _locateButton(NewAppField.version, required: true),
-            const SizedBox(width: 4),
-            _locateButton(NewAppField.updateDate),
-            const SizedBox(width: 4),
-            _locateButton(NewAppField.downloadLink, required: true),
-            const SizedBox(width: 12),
-            Text(
-              '高级（可选）：',
-              style: TextStyle(
-                fontSize: 11,
-                color: theme.disabledColor,
-              ),
+      child: LayoutBuilder(builder: (ctx, c) {
+        if (c.maxWidth >= 700) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ...requiredButtons,
+                const SizedBox(width: 4),
+                ...optionalButtons,
+                if (_pickingField != null) ...[
+                  const SizedBox(width: 8),
+                  _buildCancelButton(),
+                ],
+              ],
             ),
-            _locateButton(NewAppField.sha256),
-            const SizedBox(width: 4),
-            _locateButton(NewAppField.fileSize),
-            const SizedBox(width: 8),
-            if (_pickingField != null)
-              TextButton.icon(
-                onPressed: _stopPicking,
-                icon: const Icon(AppIcons.close, size: 16),
-                label: const Text(
-                  '取消定位',
-                  style: TextStyle(fontSize: 12),
+          );
+        }
+
+        return Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...requiredButtons,
+            if (_locateExpanded) ...optionalButtons,
+            if (_pickingField != null) _buildCancelButton(),
+            InkWell(
+              onTap: () =>
+                  setState(() => _locateExpanded = !_locateExpanded),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _locateExpanded
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                      size: 14,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 2),
+                    Text(
+                      _locateExpanded ? '收起高级' : '展开高级',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ),
           ],
-        ),
-      ),
+        );
+      }),
+    );
+  }
+
+  Widget _buildCancelButton() {
+    return TextButton.icon(
+      onPressed: _stopPicking,
+      icon: const Icon(AppIcons.close, size: 16),
+      label: const Text('取消定位', style: TextStyle(fontSize: 12)),
     );
   }
 
@@ -668,20 +732,19 @@ class _NewAppTabState extends State<NewAppTab> {
               }
             },
             onLoadStop: _onLoadStop,
+            onProgressChanged: (p) {
+              if (!mounted) return;
+              setState(() {
+                _loadingProgress = p;
+                if (p >= 100) {
+                  _loading = false;
+                } else if (p > 0) {
+                  _loading = true;
+                }
+              });
+            },
           ),
         ),
-        if (!_pageReady)
-          Positioned.fill(
-            child: Container(
-              color: Colors.white.withAlpha(200),
-              child: const Center(
-                child: Text(
-                  '正在初始化浏览器…',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-            ),
-          ),
         ElementPickerOverlay(
           key: _overlayKey,
           visible: _pickingField != null,

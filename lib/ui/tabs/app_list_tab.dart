@@ -542,60 +542,80 @@ class _AppListTabState extends State<AppListTab> {
 
     final checking = _busy && _checkCancel != null;
 
+    final buttonsRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: '点击选择下载保存位置\n当前：$dirText',
+          child: OutlinedButton.icon(
+            onPressed: () => _pickDownloadDir(storage),
+            icon: const Icon(AppIcons.folder, size: 16),
+            label: const Text('下载位置', style: TextStyle(fontSize: 12)),
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (checking)
+          OutlinedButton.icon(
+            onPressed: _cancelCheck,
+            icon: const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            label: const Text('取消检查', style: TextStyle(fontSize: 12)),
+          )
+        else
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _checkAll(storage),
+            icon: const Icon(AppIcons.refresh, size: 16),
+            label: const Text('一键检查更新', style: TextStyle(fontSize: 12)),
+          ),
+        const SizedBox(width: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _downloadAll(storage),
+          icon: const Icon(AppIcons.download, size: 16),
+          label: const Text('一键下载所有更新', style: TextStyle(fontSize: 12)),
+        ),
+      ],
+    );
+
+    final statusText = Text(
+      '共 ${storage.apps.length} 个应用，'
+      '${storage.apps.where((a) => a.status == AppRunStatus.hasUpdate).length} 个有新版本',
+      style: TextStyle(
+        fontSize: 12,
+        color: theme.textTheme.bodySmall?.color,
+      ),
+    );
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
-      child: Row(
-        children: [
-          Tooltip(
-            message: '点击选择下载保存位置\n当前：$dirText',
-            child: OutlinedButton.icon(
-              onPressed: () => _pickDownloadDir(storage),
-              icon: const Icon(AppIcons.folder, size: 16),
-              label: Text(
-                '下载位置',
-                style: const TextStyle(fontSize: 12),
-              ),
+      child: LayoutBuilder(builder: (ctx, c) {
+        if (c.maxWidth >= 700) {
+          return Row(
+            children: [
+              buttonsRow,
+              const Spacer(),
+              statusText,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: buttonsRow,
             ),
-          ),
-          const SizedBox(width: 8),
-          if (checking)
-            OutlinedButton.icon(
-              onPressed: _cancelCheck,
-              icon: const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              label: const Text('取消检查', style: TextStyle(fontSize: 12)),
-            )
-          else
-            FilledButton.icon(
-              onPressed: _busy ? null : () => _checkAll(storage),
-              icon: const Icon(AppIcons.refresh, size: 16),
-              label: const Text('一键检查更新', style: TextStyle(fontSize: 12)),
-            ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : () => _downloadAll(storage),
-            icon: const Icon(AppIcons.download, size: 16),
-            label:
-                const Text('一键下载所有更新', style: TextStyle(fontSize: 12)),
-          ),
-          const Spacer(),
-          Text(
-            '共 ${storage.apps.length} 个应用，'
-            '${storage.apps.where((a) => a.status == AppRunStatus.hasUpdate).length} 个有新版本',
-            style: TextStyle(
-              fontSize: 12,
-              color: theme.textTheme.bodySmall?.color,
-            ),
-          ),
-        ],
-      ),
+            const SizedBox(height: 4),
+            statusText,
+          ],
+        );
+      }),
     );
   }
 
