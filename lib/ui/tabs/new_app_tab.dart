@@ -31,6 +31,169 @@ enum NewAppField {
 
 enum _ConfirmAction { save, back }
 
+class _MatchPickerDialog extends StatefulWidget {
+  final String fieldLabel;
+  final PickerMatches matches;
+  final int initialIndex;
+
+  const _MatchPickerDialog({
+    required this.fieldLabel,
+    required this.matches,
+    required this.initialIndex,
+  });
+
+  @override
+  State<_MatchPickerDialog> createState() => _MatchPickerDialogState();
+}
+
+class _MatchPickerDialogState extends State<_MatchPickerDialog> {
+  late int _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initialIndex;
+    if (_selected < 0 || _selected >= widget.matches.items.length) {
+      _selected = 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(20),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '选择目标元素：${widget.fieldLabel}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '该选择器在页面上匹配到 ${widget.matches.count} 个元素，'
+                '请选择你要提取的是第几个：',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: theme.textTheme.bodyMedium?.color,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView.builder(
+                itemCount: widget.matches.items.length,
+                itemBuilder: (ctx, i) {
+                  final item = widget.matches.items[i];
+                  final sel = _selected == i;
+                  return InkWell(
+                    onTap: () => setState(() => _selected = i),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: sel
+                            ? theme.colorScheme.primary.withAlpha(20)
+                            : null,
+                        border: Border(
+                          bottom: BorderSide(color: theme.dividerColor),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 30,
+                            child: Text(
+                              '#${i + 1}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: sel
+                                    ? theme.colorScheme.primary
+                                    : theme.disabledColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.text.isEmpty
+                                      ? '（无文本）'
+                                      : item.text,
+                                  style: const TextStyle(fontSize: 12),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '<${item.tag}>',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: theme.disabledColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('取消'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, _selected),
+                    child: const Text('选这个'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class NewAppTab extends StatefulWidget {
   final int tabId;
   final VoidCallback onFinished;
@@ -199,8 +362,45 @@ class _NewAppTabState extends State<NewAppTab> {
       return;
     }
 
+    final matchesRaw = await _browser?.evalJs(
+      PickerJs.buildListMatchesScript(sel.selector),
+    );
+    final matches = PickerJs.parseMatches(matchesRaw);
+
+    if (matches == null) {
+      _snack('无法扫描页面上的匹配元素，请重试');
+      return;
+    }
+    if (matches.count == 0) {
+      _snack('当前选择器在页面上匹配不到元素，请重新拾取');
+      return;
+    }
+
+    var effectiveSel = sel;
+    if (matches.count > 1) {
+      final picked = await showDialog<int>(
+        context: context,
+        builder: (ctx) => _MatchPickerDialog(
+          fieldLabel: field.label,
+          matches: matches,
+          initialIndex: sel.nth,
+        ),
+      );
+      if (picked == null) return;
+
+      final newRaw = await _browser?.evalJs(
+        PickerJs.buildSelectNthScript(sel.selector, picked),
+      );
+      final newSel = PickerJs.parseSelection(newRaw);
+      if (newSel == null) {
+        _snack('无法选中第 ${picked + 1} 个元素');
+        return;
+      }
+      effectiveSel = newSel;
+    }
+
     await _stopPicking();
-    await _openSideFilter(field, sel);
+    await _openSideFilter(field, effectiveSel);
   }
 
   Future<void> _openSideFilter(
@@ -378,6 +578,14 @@ class _NewAppTabState extends State<NewAppTab> {
 
     setState(() => _busy = true);
     try {
+      final html = await _browser?.getHtml() ?? '';
+      if (html.length < 100) {
+        _snack(
+          '页面 HTML 几乎为空（${html.length} 字符），'
+          '请确认网页已完全加载后再点完成',
+        );
+        return;
+      }
       await _recomputePreviews();
 
       final version = _previewVersion;
