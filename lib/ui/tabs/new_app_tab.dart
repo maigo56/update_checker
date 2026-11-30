@@ -236,6 +236,9 @@ class _NewAppTabState extends State<NewAppTab> {
   String? _previewSha256;
   String? _previewFileSize;
 
+  /// 每个字段在实时 DOM 上匹配到的元素数量（-1 表示未请求）。
+  final Map<String, int> _fieldMatchedCounts = {};
+
   @override
   void initState() {
     super.initState();
@@ -472,22 +475,105 @@ class _NewAppTabState extends State<NewAppTab> {
   // ============ 预览 ============
 
   Future<void> _recomputePreviews() async {
-    final html = await _browser?.getHtml() ?? '';
-    if (html.isEmpty) return;
-    dom.Document doc;
-    try {
-      doc = html_parser.parse(html);
-    } catch (_) {
+    final browser = _browser;
+    if (browser == null) return;
+
+    final fields = <String, dynamic>{};
+    void addField(String key, FieldLocator loc, {String? mode}) {
+      if (!loc.configured) return;
+      final m = <String, dynamic>{
+        'selector': loc.cssSelector,
+        'nth': loc.nth,
+      };
+      if (mode != null) m['mode'] = mode;
+      fields[key] = m;
+    }
+
+    addField('appName', _rule.appName);
+    addField('version', _rule.version);
+    addField('updateDate', _rule.updateDate);
+    addField('sha256', _rule.sha256);
+    addField('fileSize', _rule.fileSize);
+    addField(
+      'downloadLink',
+      _rule.downloadLink.base,
+      mode: _rule.downloadLink.mode == DownloadLinkMode.anchor
+          ? 'anchor'
+          : 'generic',
+    );
+
+    if (fields.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _fieldMatchedCounts.clear();
+        _previewAppName = null;
+        _previewVersion = null;
+        _previewUpdateDate = null;
+        _previewSha256 = null;
+        _previewFileSize = null;
+        _previewDownloadUrl = null;
+      });
       return;
     }
+
+    final raw = await browser.evalJs(
+      PickerJs.buildExtractFieldsScript(fields),
+    );
+    final parsed = PickerJs.parseExtractedFields(raw);
+    if (parsed == null) {
+      if (!mounted) return;
+      setState(() {
+        _fieldMatchedCounts.clear();
+        _fieldMatchedCounts['__error'] = -1;
+      });
+      return;
+    }
+
+    String? applySimple(String key, FieldLocator loc) {
+      final r = parsed[key];
+      if (r == null) {
+        _fieldMatchedCounts[key] = -1;
+        return null;
+      }
+      _fieldMatchedCounts[key] = r.matched;
+      if (!r.ok) return null;
+      final ex = loc.extractor.extract(r.text);
+      return ex.ok ? ex.value : null;
+    }
+
+    final appName = applySimple('appName', _rule.appName);
+    final version = applySimple('version', _rule.version);
+    final updateDate = applySimple('updateDate', _rule.updateDate);
+    final sha256 = applySimple('sha256', _rule.sha256);
+    final fileSize = applySimple('fileSize', _rule.fileSize);
+
+    String? downloadUrl;
+    final dl = parsed['downloadLink'];
+    if (dl == null) {
+      _fieldMatchedCounts['downloadLink'] = -1;
+    } else {
+      _fieldMatchedCounts['downloadLink'] = dl.matched;
+      if (dl.ok) {
+        if (_rule.downloadLink.mode == DownloadLinkMode.generic) {
+          final ex = _rule.downloadLink.base.extractor.extract(dl.text);
+          downloadUrl = ex.ok ? _resolveUrl(_currentUrl, ex.value) : null;
+        } else {
+          final idx = _rule.downloadLink.selectedAnchorIndex;
+          if (idx >= 0 && idx < dl.anchors.length) {
+            downloadUrl = dl.anchors[idx].url;
+          }
+        }
+      }
+    }
+
     if (!mounted) return;
     setState(() {
-      _previewAppName = _extract(_rule.appName, doc);
-      _previewVersion = _extract(_rule.version, doc);
-      _previewUpdateDate = _extract(_rule.updateDate, doc);
-      _previewSha256 = _extract(_rule.sha256, doc);
-      _previewFileSize = _extract(_rule.fileSize, doc);
-      _previewDownloadUrl = _extractDownloadUrl(_rule.downloadLink, doc);
+      _previewAppName = appName;
+      _previewVersion = version;
+      _previewUpdateDate = updateDate;
+      _previewSha256 = sha256;
+      _previewFileSize = fileSize;
+      _previewDownloadUrl = downloadUrl;
     });
   }
 
@@ -651,26 +737,40 @@ class _NewAppTabState extends State<NewAppTab> {
                   '应用名',
                   _previewAppName ?? '（未匹配）',
                   ok: _previewAppName?.trim().isNotEmpty == true,
+                  matched: _fieldMatchedCounts['appName'],
                 ),
-                _previewRow('版本号', version ?? '（未匹配）', ok: versionOk),
+                _previewRow(
+                  '版本号',
+                  version ?? '（未匹配）',
+                  ok: versionOk,
+                  matched: _fieldMatchedCounts['version'],
+                ),
                 _previewRow(
                   '更新日期',
                   _previewUpdateDate ?? '（未配置或未匹配）',
                   ok: _previewUpdateDate != null &&
                       _previewUpdateDate!.trim().isNotEmpty,
+                  matched: _fieldMatchedCounts['updateDate'],
                 ),
-                _previewRow('下载链接', url ?? '（未匹配）', ok: urlOk),
+                _previewRow(
+                  '下载链接',
+                  url ?? '（未匹配）',
+                  ok: urlOk,
+                  matched: _fieldMatchedCounts['downloadLink'],
+                ),
                 _previewRow(
                   'SHA256',
                   _previewSha256 ?? '（未配置）',
                   ok: _previewSha256 != null &&
                       _previewSha256!.trim().isNotEmpty,
+                  matched: _fieldMatchedCounts['sha256'],
                 ),
                 _previewRow(
                   '文件大小',
                   _previewFileSize ?? '（未配置）',
                   ok: _previewFileSize != null &&
                       _previewFileSize!.trim().isNotEmpty,
+                  matched: _fieldMatchedCounts['fileSize'],
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -707,7 +807,13 @@ class _NewAppTabState extends State<NewAppTab> {
     );
   }
 
-  Widget _previewRow(String label, String value, {bool ok = true}) {
+  Widget _previewRow(String label, String value, {bool ok = true, int? matched}) {
+    final showMatched = matched != null && matched >= 0;
+    final matchedText = !showMatched
+        ? null
+        : (matched == 0
+            ? '0 个匹配'
+            : (matched == 1 ? '1 个匹配' : '$matched 个匹配'));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -732,6 +838,19 @@ class _NewAppTabState extends State<NewAppTab> {
               ),
             ),
           ),
+          if (matchedText != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Text(
+                matchedText,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: matched == 0
+                      ? AppTheme.error
+                      : Theme.of(context).disabledColor,
+                ),
+              ),
+            ),
         ],
       ),
     );

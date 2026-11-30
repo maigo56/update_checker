@@ -234,6 +234,76 @@ class PickerJs {
       return '';
     }
   };
+
+  window.ucExtractFields = function(fieldsJson) {
+    var fields;
+    try { fields = JSON.parse(fieldsJson); } catch (e) {
+      return JSON.stringify({ __error: 'JSON parse failed: ' + String(e) });
+    }
+    var out = {};
+    function getEl(sel, nth) {
+      if (!sel) { return null; }
+      try {
+        var list = document.querySelectorAll(sel);
+        if (nth < 0 || nth >= list.length) { return null; }
+        return list[nth];
+      } catch (e) { return null; }
+    }
+    function matchedCount(sel) {
+      if (!sel) { return 0; }
+      try { return document.querySelectorAll(sel).length; }
+      catch (e) { return -1; }
+    }
+    function normText(el) {
+      if (!el) { return ''; }
+      var t = el.innerText || el.textContent || '';
+      return t.replace(/\s+/g, ' ').trim();
+    }
+    function collectAnchors(root) {
+      if (!root) { return []; }
+      var out = [];
+      var seen = {};
+      function add(a) {
+        var href = a.getAttribute('href');
+        if (!href) { return; }
+        href = href.trim();
+        if (!href) { return; }
+        var lower = href.toLowerCase();
+        if (lower.indexOf('#') === 0 ||
+            lower.indexOf('javascript:') === 0 ||
+            lower.indexOf('mailto:') === 0 ||
+            lower.indexOf('tel:') === 0) { return; }
+        var abs;
+        try { abs = new URL(href, document.baseURI).toString(); }
+        catch (e) { return; }
+        if (seen[abs]) { return; }
+        seen[abs] = 1;
+        out.push({ url: abs, text: (a.innerText || a.textContent || '').trim() });
+      }
+      if (root.nodeName.toLowerCase() === 'a') { add(root); }
+      var anchors = root.querySelectorAll ? root.querySelectorAll('a') : [];
+      for (var i = 0; i < anchors.length; i++) { add(anchors[i]); }
+      return out;
+    }
+    for (var key in fields) {
+      if (!Object.prototype.hasOwnProperty.call(fields, key)) { continue; }
+      var f = fields[key] || {};
+      var sel = f.selector || '';
+      var nth = f.nth || 0;
+      var matched = matchedCount(sel);
+      var el = getEl(sel, nth);
+      if (!el) {
+        out[key] = { ok: false, matched: matched, error: 'no match' };
+        continue;
+      }
+      var res = { ok: true, matched: matched, text: normText(el) };
+      if (f.mode === 'anchor') {
+        res.anchors = collectAnchors(el);
+      }
+      out[key] = res;
+    }
+    return JSON.stringify(out);
+  };
 })();
 ''';
 
@@ -296,6 +366,52 @@ class PickerJs {
       return null;
     }
   }
+
+  /// 把字段规则打包成 `ucExtractFields` 的调用语句。
+  ///
+  /// [fields] 形如：
+  /// ```
+  /// {
+  ///   'version': {'selector': '...', 'nth': 0},
+  ///   'downloadLink': {'selector': '...', 'nth': 0, 'mode': 'anchor'}
+  /// }
+  /// ```
+  static String buildExtractFieldsScript(Map<String, dynamic> fields) {
+    final json = jsonEncode(fields);
+    final argLiteral = jsonEncode(json);
+    return "window.ucExtractFields($argLiteral);";
+  }
+
+  /// 解析 `ucExtractFields` 的返回值。
+  static Map<String, FieldExtractResult>? parseExtractedFields(dynamic raw) {
+    if (raw is! String || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final out = <String, FieldExtractResult>{};
+      decoded.forEach((key, value) {
+        if (value is! Map) return;
+        final m = Map<String, dynamic>.from(value);
+        out[key.toString()] = FieldExtractResult(
+          ok: (m['ok'] as bool?) ?? false,
+          text: (m['text'] as String?) ?? '',
+          matched: (m['matched'] as num?)?.toInt() ?? 0,
+          error: m['error'] as String?,
+          anchors: ((m['anchors'] as List?) ?? [])
+              .whereType<Map>()
+              .map((e) => PickerAnchor(
+                    url: (e['url'] as String?) ?? '',
+                    text: (e['text'] as String?) ?? '',
+                  ))
+              .where((a) => a.url.isNotEmpty)
+              .toList(),
+        );
+      });
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 class PickerMatches {
@@ -335,4 +451,28 @@ class PickerAnchor {
   final String url;
   final String text;
   const PickerAnchor({required this.url, required this.text});
+}
+
+/// 单个字段在实时 DOM 上的定位结果。
+class FieldExtractResult {
+  final bool ok;
+
+  /// 元素规范化文本（折叠空白）。
+  final String text;
+
+  /// 该选择器在页面上匹配到多少个元素（-1 表示选择器非法）。
+  final int matched;
+
+  final String? error;
+
+  /// 仅 downloadLink anchor 模式下有值。
+  final List<PickerAnchor> anchors;
+
+  const FieldExtractResult({
+    required this.ok,
+    required this.text,
+    required this.matched,
+    this.error,
+    this.anchors = const [],
+  });
 }
