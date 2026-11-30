@@ -1,19 +1,6 @@
 import 'dart:convert';
 
 /// 元素拾取所需注入到网页的脚本。
-///
-/// 设计：
-/// - [install] 在页面加载完成后注入一次，挂载一组 `window.ucXxx` 函数
-/// - 拾取流程中调用 `window.ucStart()` 开启监听；用户点击网页元素后，
-///   脚本自动高亮该元素
-/// - 方向键 / 确认由 Dart 端调用 `window.ucUp()` / `ucDown()` / `ucPrev()` /
-///   `ucNext()` / `ucInfo()`；失败返回空字符串，成功返回 JSON 字符串
-/// - JSON 结构：`{selector, nth, text, tag, anchors}`
-///   - `selector`：从当前元素向上构建的 CSS 路径
-///   - `nth`：该 selector 在页面里匹配到列表中当前元素的索引
-///   - `text`：元素内全部文本（折叠空白）
-///   - `tag`：元素标签名（小写）
-///   - `anchors`：当前元素及其子孙里的 a 标签候选列表 `[{url, text}]`
 class PickerJs {
   static const String install = r'''
 (function(){
@@ -216,13 +203,40 @@ class PickerJs {
     p.selected = s;
     return window.ucInfo();
   };
+
+  window.ucListMatches = function(sel) {
+    try {
+      var list = document.querySelectorAll(sel);
+      var out = [];
+      var limit = list.length < 200 ? list.length : 200;
+      for (var i = 0; i < limit; i++) {
+        var el = list[i];
+        var t = (el.innerText || el.textContent || '')
+          .replace(/\s+/g, ' ').trim();
+        if (t.length > 200) { t = t.substring(0, 200) + '…'; }
+        out.push({ idx: i, text: t, tag: el.nodeName.toLowerCase() });
+      }
+      return JSON.stringify({ count: list.length, items: out });
+    } catch (e) {
+      return JSON.stringify({ count: -1, error: String(e) });
+    }
+  };
+
+  window.ucSelectNth = function(sel, n) {
+    var p = window.__ucPicker;
+    if (!p) { return ''; }
+    try {
+      var list = document.querySelectorAll(sel);
+      if (n < 0 || n >= list.length) { return ''; }
+      p.selected = list[n];
+      return window.ucInfo();
+    } catch (e) {
+      return '';
+    }
+  };
 })();
 ''';
 
-  /// 解析 `window.ucInfo()` / `ucUp()` / `ucDown()` / `ucPrev()` / `ucNext()`
-  /// 的返回值。
-  ///
-  /// 返回 null 表示失败（空字符串 / 非字符串 / JSON 解析失败）。
   static PickerSelection? parseSelection(dynamic raw) {
     if (raw is! String || raw.trim().isEmpty) return null;
     try {
@@ -247,9 +261,60 @@ class PickerJs {
       return null;
     }
   }
+
+  static String buildListMatchesScript(String selector) {
+    final escaped = selector
+        .replaceAll('\\', '\\\\')
+        .replaceAll("'", "\\'");
+    return "window.ucListMatches('$escaped');";
+  }
+
+  static String buildSelectNthScript(String selector, int nth) {
+    final escaped = selector
+        .replaceAll('\\', '\\\\')
+        .replaceAll("'", "\\'");
+    return "window.ucSelectNth('$escaped', $nth);";
+  }
+
+  static PickerMatches? parseMatches(dynamic raw) {
+    if (raw is! String || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final count = (decoded['count'] as num?)?.toInt() ?? -1;
+      if (count < 0) return null;
+      final items = ((decoded['items'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => PickerMatchItem(
+                index: (e['idx'] as num?)?.toInt() ?? 0,
+                text: (e['text'] as String?) ?? '',
+                tag: (e['tag'] as String?) ?? '',
+              ))
+          .toList();
+      return PickerMatches(count: count, items: items);
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
-/// 一次拾取到的元素信息。
+class PickerMatches {
+  final int count;
+  final List<PickerMatchItem> items;
+  const PickerMatches({required this.count, required this.items});
+}
+
+class PickerMatchItem {
+  final int index;
+  final String text;
+  final String tag;
+  const PickerMatchItem({
+    required this.index,
+    required this.text,
+    required this.tag,
+  });
+}
+
 class PickerSelection {
   final String selector;
   final int nth;
@@ -266,7 +331,6 @@ class PickerSelection {
   });
 }
 
-/// a 标签候选。
 class PickerAnchor {
   final String url;
   final String text;
