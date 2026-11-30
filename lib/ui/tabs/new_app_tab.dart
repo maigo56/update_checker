@@ -29,6 +29,8 @@ enum NewAppField {
   final String label;
 }
 
+enum _ConfirmAction { save, back }
+
 class NewAppTab extends StatefulWidget {
   final int tabId;
   final VoidCallback onFinished;
@@ -376,26 +378,25 @@ class _NewAppTabState extends State<NewAppTab> {
 
     setState(() => _busy = true);
     try {
-      final cachedVersion = _previewVersion;
-      final cachedUrl = _previewDownloadUrl;
       await _recomputePreviews();
-      final version = _previewVersion ?? cachedVersion;
-      final url = _previewDownloadUrl ?? cachedUrl;
-      if (version == null || version.trim().isEmpty) {
-        _snack('版本号提取失败，请检查规则或网页是否已变化');
-        return;
-      }
-      if (url == null || url.trim().isEmpty) {
-        _snack('下载链接提取失败，请检查规则');
-        return;
-      }
 
+      final version = _previewVersion;
+      final url = _previewDownloadUrl;
       final defaultName = _previewAppName?.trim().isNotEmpty == true
           ? _previewAppName!.trim()
           : '未命名应用';
 
-      final ok = await _showConfirmDialog(defaultName);
-      if (ok != true) return;
+      final action = await _showConfirmDialog(defaultName, version, url);
+      if (action != _ConfirmAction.save) return;
+
+      if (version == null || version.trim().isEmpty) {
+        _snack('版本号提取失败，无法保存');
+        return;
+      }
+      if (url == null || url.trim().isEmpty) {
+        _snack('下载链接提取失败，无法保存');
+        return;
+      }
 
       final storage = context.read<StorageService>();
       final displayName = _nameOverrideCtrl.text.trim().isNotEmpty
@@ -417,9 +418,15 @@ class _NewAppTabState extends State<NewAppTab> {
     }
   }
 
-  Future<bool?> _showConfirmDialog(String defaultName) {
+  Future<_ConfirmAction?> _showConfirmDialog(
+    String defaultName,
+    String? version,
+    String? url,
+  ) {
     _nameOverrideCtrl.text = defaultName;
-    return showDialog<bool>(
+    final versionOk = version != null && version.trim().isNotEmpty;
+    final urlOk = url != null && url.trim().isNotEmpty;
+    return showDialog<_ConfirmAction>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('确认保存'),
@@ -430,18 +437,33 @@ class _NewAppTabState extends State<NewAppTab> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _previewRow('应用名', _previewAppName ?? '（未匹配）'),
-                _previewRow('版本号', _previewVersion ?? '（未匹配）'),
+                if (!versionOk) _warningLine('版本号未能提取，请返回修改规则'),
+                if (!urlOk) _warningLine('下载链接未能提取，请返回修改规则'),
+                _previewRow(
+                  '应用名',
+                  _previewAppName ?? '（未匹配）',
+                  ok: _previewAppName?.trim().isNotEmpty == true,
+                ),
+                _previewRow('版本号', version ?? '（未匹配）', ok: versionOk),
                 _previewRow(
                   '更新日期',
                   _previewUpdateDate ?? '（未配置或未匹配）',
+                  ok: _previewUpdateDate != null &&
+                      _previewUpdateDate!.trim().isNotEmpty,
+                ),
+                _previewRow('下载链接', url ?? '（未匹配）', ok: urlOk),
+                _previewRow(
+                  'SHA256',
+                  _previewSha256 ?? '（未配置）',
+                  ok: _previewSha256 != null &&
+                      _previewSha256!.trim().isNotEmpty,
                 ),
                 _previewRow(
-                  '下载链接',
-                  _previewDownloadUrl ?? '（未匹配）',
+                  '文件大小',
+                  _previewFileSize ?? '（未配置）',
+                  ok: _previewFileSize != null &&
+                      _previewFileSize!.trim().isNotEmpty,
                 ),
-                _previewRow('SHA256', _previewSha256 ?? '（未配置）'),
-                _previewRow('文件大小', _previewFileSize ?? '（未配置）'),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _nameOverrideCtrl,
@@ -463,11 +485,13 @@ class _NewAppTabState extends State<NewAppTab> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, _ConfirmAction.back),
             child: const Text('返回修改'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: (versionOk && urlOk)
+                ? () => Navigator.pop(ctx, _ConfirmAction.save)
+                : null,
             child: const Text('确认保存'),
           ),
         ],
@@ -475,7 +499,7 @@ class _NewAppTabState extends State<NewAppTab> {
     );
   }
 
-  Widget _previewRow(String label, String value) {
+  Widget _previewRow(String label, String value, {bool ok = true}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -494,7 +518,31 @@ class _NewAppTabState extends State<NewAppTab> {
           Expanded(
             child: SelectableText(
               value,
-              style: const TextStyle(fontSize: 12),
+              style: TextStyle(
+                fontSize: 12,
+                color: ok ? null : AppTheme.warning,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _warningLine(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          const Icon(AppIcons.warning, size: 14, color: AppTheme.warning),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppTheme.warning,
+              ),
             ),
           ),
         ],
@@ -718,10 +766,11 @@ class _NewAppTabState extends State<NewAppTab> {
   }
 
   Widget _buildWebArea(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: WebViewBox(
+    return LayoutBuilder(builder: (ctx, c) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          WebViewBox(
             initialUrl: '',
             onCreated: (ctrl) {
               _browser = ctrl;
@@ -744,20 +793,21 @@ class _NewAppTabState extends State<NewAppTab> {
               });
             },
           ),
-        ),
-        ElementPickerOverlay(
-          key: _overlayKey,
-          visible: _pickingField != null,
-          fieldLabel: _pickingField?.label ?? '',
-          currentSelector: _selection?.selector,
-          onParent: () => _navigate('window.ucUp();'),
-          onFirstChild: () => _navigate('window.ucDown();'),
-          onPrev: () => _navigate('window.ucPrev();'),
-          onNext: () => _navigate('window.ucNext();'),
-          onConfirm: _confirmPick,
-          onCancel: _stopPicking,
-        ),
-      ],
-    );
+          if (_pickingField != null)
+            ElementPickerOverlay(
+              key: _overlayKey,
+              visible: true,
+              fieldLabel: _pickingField?.label ?? '',
+              currentSelector: _selection?.selector,
+              onParent: () => _navigate('window.ucUp();'),
+              onFirstChild: () => _navigate('window.ucDown();'),
+              onPrev: () => _navigate('window.ucPrev();'),
+              onNext: () => _navigate('window.ucNext();'),
+              onConfirm: _confirmPick,
+              onCancel: _stopPicking,
+            ),
+        ],
+      );
+    });
   }
 }
