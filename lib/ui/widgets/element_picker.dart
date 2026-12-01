@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme.dart';
 
@@ -60,12 +61,52 @@ class ElementPickerOverlayState extends State<ElementPickerOverlay>
       vsync: this,
       duration: const Duration(milliseconds: 280),
     );
+    HardwareKeyboard.instance.addHandler(_handleKey);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKey);
     _flashCtrl.dispose();
     super.dispose();
+  }
+
+  /// 浮层可见时拦截方向键 / WASD，触发导航。
+  /// 返回 true 表示事件已被消费，不再向下传递。
+  bool _handleKey(KeyEvent event) {
+    if (!mounted || !widget.visible) return false;
+    if (event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.keyW) {
+      widget.onParent();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.keyS) {
+      widget.onFirstChild();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.keyA) {
+      widget.onPrev();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.keyD) {
+      widget.onNext();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      widget.onConfirm();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      widget.onCancel();
+      return true;
+    }
+    return false;
   }
 
   void flashInvalid() {
