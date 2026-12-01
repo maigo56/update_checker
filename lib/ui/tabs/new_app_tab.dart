@@ -906,6 +906,26 @@ class _NewAppTabState extends State<NewAppTab> {
               ],
             ),
           ),
+        ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx2, null),
+              child: const Text('返回修改'),
+            ),
+            FilledButton(
+              onPressed: (versionOk && urlOk)
+                  ? () => Navigator.pop(
+                        ctx2,
+                        _ConfirmResult(
+                          action: _ConfirmAction.save,
+                          saveAsTemplate: saveAsTemplate,
+                          templateName: tplNameCtrl.text.trim(),
+                        ),
+                      )
+                  : null,
+              child: const Text('确认保存'),
+            ),
+          ],
         );
         },
       ),
