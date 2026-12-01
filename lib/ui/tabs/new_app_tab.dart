@@ -212,6 +212,7 @@ class _NewAppTabState extends State<NewAppTab> {
   final _urlCtrl = TextEditingController();
   final _nameOverrideCtrl = TextEditingController();
   final _groupCtrl = TextEditingController();
+  final _pageUrlCtrl = TextEditingController();
   final _overlayKey = GlobalKey<ElementPickerOverlayState>();
 
   WebViewBoxController? _browser;
@@ -251,6 +252,7 @@ class _NewAppTabState extends State<NewAppTab> {
     _urlCtrl.dispose();
     _nameOverrideCtrl.dispose();
     _groupCtrl.dispose();
+    _pageUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -680,6 +682,11 @@ class _NewAppTabState extends State<NewAppTab> {
           ? _previewAppName!.trim()
           : '未命名应用';
 
+      if (_pageUrlCtrl.text.trim().isEmpty) {
+        _pageUrlCtrl.text =
+            _currentUrl.isNotEmpty ? _currentUrl : _urlCtrl.text.trim();
+      }
+
       final action = await _showConfirmDialog(defaultName, version, url);
       if (action != _ConfirmAction.save) return;
 
@@ -691,6 +698,13 @@ class _NewAppTabState extends State<NewAppTab> {
         _snack('下载链接提取失败，无法保存');
         return;
       }
+
+      final pageUrl = _pageUrlCtrl.text.trim();
+      if (pageUrl.isEmpty) {
+        _snack('请填写抓取页面 URL');
+        return;
+      }
+      _rule.pageUrl = pageUrl;
 
       final storage = context.read<StorageService>();
       final displayName = _nameOverrideCtrl.text.trim().isNotEmpty
@@ -773,6 +787,46 @@ class _NewAppTabState extends State<NewAppTab> {
                   matched: _fieldMatchedCounts['fileSize'],
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: _pageUrlCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(
+                    labelText: '抓取页面 URL',
+                    helperText: '检查更新和下载时会请求这个地址。'
+                        '如官网会跳转（例如 releases/latest），可改用最终地址。',
+                    helperMaxLines: 2,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Wrap(
+                    spacing: 6,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () {
+                          final v = _urlCtrl.text.trim();
+                          if (v.isNotEmpty) _pageUrlCtrl.text = v;
+                        },
+                        child: const Text(
+                          '用最初输入',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                      OutlinedButton(
+                        onPressed: () {
+                          if (_currentUrl.isNotEmpty) {
+                            _pageUrlCtrl.text = _currentUrl;
+                          }
+                        },
+                        child: const Text(
+                          '用当前地址',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: _nameOverrideCtrl,
                   decoration: const InputDecoration(
