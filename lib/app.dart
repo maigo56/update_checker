@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'services/storage_service.dart';
 import 'ui/theme.dart';
+import 'utils/path_util.dart';
 import 'ui/tabs/app_list_tab.dart';
 import 'ui/tabs/new_app_tab.dart';
 import 'ui/tabs/settings_tab.dart';
@@ -99,7 +100,8 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
     }
     try {
       final exe = Platform.resolvedExecutable;
-      final tempDir = Directory.systemTemp.path;
+      final tempDir = await PathUtil.tempDir();
+      await PathUtil.ensureDir(tempDir);
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final tmp = p.join(tempDir, 'uc_tray_$stamp.ico');
       final escapedExe = exe.replaceAll("'", "''");
@@ -148,6 +150,16 @@ if (\$ico) {
       await windowManager.show();
     }
     await windowManager.focus();
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    trayManager.popUpContextMenu();
+  }
+
+  @override
+  void onTrayIconRightMouseUp() {
+    // 右键菜单已在 MouseDown 弹出，这里不再重复。
   }
 
   @override
