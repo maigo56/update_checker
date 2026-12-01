@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -13,8 +13,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 class WebViewFetcher {
   /// 抓取 [url] 的最终 HTML。
   ///
-  /// [proxyUrl] 支持 `http://host:port`（SOCKS5 暂未透传，
-  /// 若传入非 http/https 代理则忽略并使用直连）。
+  /// [proxyUrl] 在当前实现中仅作占位：Windows 上 WebView 代理是系统级，
+  /// 插件不支持单独设置；Android 上如需代理可后续用 ProxyController 补上。
   /// [timeout] 为整次抓取的上限，超时抛 [TimeoutException]。
   /// [waitAfterLoad] 是在 `onLoadStop` 之后额外等待的时长，
   /// 用于让 SPA 页面完成异步数据填充（GitHub Releases 建议 800~1500ms）。
@@ -62,20 +62,6 @@ class WebViewFetcher {
             '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         transparentBackground: false,
       ),
-      onWebViewCreated: (controller) async {
-        final proxy = _extractHttpProxy(proxyUrl);
-        if (proxy != null) {
-          try {
-            await controller.setProxy(
-              settings: ProxySettings(
-                proxyRules: 'PROXY ${proxy.host}:${proxy.port}',
-              ),
-            );
-          } catch (_) {
-            // 设置代理失败不阻断，退化为直连。
-          }
-        }
-      },
       onLoadStop: (controller, loadedUrl) async {
         if (completer.isCompleted) return;
         try {
@@ -109,7 +95,7 @@ class WebViewFetcher {
       onReceivedError: (controller, request, error) async {
         if (completer.isCompleted) return;
         // 只处理主文档加载错误，子资源失败忽略。
-        if (!request.isForMainFrame!) return;
+        if (request.isForMainFrame != true) return;
         await safeDispose();
         if (!completer.isCompleted) {
           completer.completeError(
@@ -120,7 +106,7 @@ class WebViewFetcher {
     );
 
     try {
-      await headless.run();
+      await headless!.run();
     } catch (e) {
       await safeDispose();
       if (!completer.isCompleted) {
@@ -130,22 +116,4 @@ class WebViewFetcher {
 
     return completer.future;
   }
-
-  static _HttpProxy? _extractHttpProxy(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    try {
-      final uri = Uri.parse(raw.trim());
-      if (uri.scheme != 'http' && uri.scheme != 'https') return null;
-      if (uri.host.isEmpty || !uri.hasPort) return null;
-      return _HttpProxy(uri.host, uri.port);
-    } catch (_) {
-      return null;
-    }
-  }
-}
-
-class _HttpProxy {
-  final String host;
-  final int port;
-  const _HttpProxy(this.host, this.port);
 }
