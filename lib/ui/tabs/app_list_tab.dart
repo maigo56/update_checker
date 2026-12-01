@@ -21,7 +21,12 @@ import '../widgets/log_panel.dart';
 
 /// 应用列表主界面。
 class AppListTab extends StatefulWidget {
-  const AppListTab({super.key});
+  /// 点击应用的 🌐 按钮时，优先用内置「新增应用」tab 打开该 URL，
+  /// 方便用户重新定位字段或直接在里面点下载。
+  /// 若为 null，则退化为用系统默认浏览器打开。
+  final void Function(String url)? onOpenUrlInTab;
+
+  const AppListTab({super.key, this.onOpenUrlInTab});
 
   @override
   State<AppListTab> createState() => _AppListTabState();
@@ -420,6 +425,15 @@ class _AppListTabState extends State<AppListTab> {
       _snack('URL 格式错误：$url');
       return;
     }
+
+    // 优先用内置「新增应用」tab 打开（WebView 里可直接重新拾取字段）。
+    final opener = widget.onOpenUrlInTab;
+    if (opener != null) {
+      opener(url);
+      return;
+    }
+
+    // 兜底：系统默认浏览器。
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (e) {

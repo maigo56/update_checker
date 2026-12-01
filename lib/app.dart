@@ -37,6 +37,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener {
   int _currentIndex = 0;
   final List<int> _newTabIds = [];
+  final Map<int, String?> _newTabInitialUrls = {};
   int _nextNewTabId = 1;
 
   int get _totalTabs => 2 + _newTabIds.length;
@@ -177,37 +178,42 @@ if (\$ico) {
     }
   }
 
-  void _openNewAppTab() {
+  void _openNewAppTab({String? initialUrl}) {
     setState(() {
-      _newTabIds.add(_nextNewTabId++);
+      final id = _nextNewTabId++;
+      _newTabIds.add(id);
+      _newTabInitialUrls[id] = initialUrl;
       _currentIndex = _newTabIds.length;
     });
   }
 
-  Future<void> _closeNewAppTab(int id) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('关闭标签页'),
-        content: const Text('该「新增应用」尚未完成，关闭后已填写的内容会丢失，确认关闭？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
+  Future<void> _closeNewAppTab(int id, {bool force = false}) async {
+    if (!force) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('关闭标签页'),
+          content: const Text('该「新增应用」尚未完成，关闭后已填写的内容会丢失，确认关闭？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     setState(() {
       final idx = _newTabIds.indexOf(id);
       if (idx < 0) return;
       final globalIdx = 1 + idx;
       _newTabIds.removeAt(idx);
+      _newTabInitialUrls.remove(id);
       if (_currentIndex == globalIdx) {
         _currentIndex = 0;
       } else if (_currentIndex > globalIdx) {
@@ -222,12 +228,15 @@ if (\$ico) {
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
-      const AppListTab(),
+      AppListTab(
+        onOpenUrlInTab: (url) => _openNewAppTab(initialUrl: url),
+      ),
       for (final id in _newTabIds)
         NewAppTab(
           key: ValueKey(id),
           tabId: id,
-          onFinished: () => _closeNewAppTab(id),
+          initialUrl: _newTabInitialUrls[id],
+          onFinished: () => _closeNewAppTab(id, force: true),
         ),
       const SettingsTab(),
     ];
