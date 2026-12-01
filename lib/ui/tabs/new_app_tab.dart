@@ -31,6 +31,17 @@ enum NewAppField {
 
 enum _ConfirmAction { save, back }
 
+class _ConfirmResult {
+  final _ConfirmAction action;
+  final bool saveAsTemplate;
+  final String templateName;
+  const _ConfirmResult({
+    required this.action,
+    required this.saveAsTemplate,
+    required this.templateName,
+  });
+}
+
 class _MatchPickerDialog extends StatefulWidget {
   final String fieldLabel;
   final PickerMatches matches;
@@ -693,8 +704,8 @@ class _NewAppTabState extends State<NewAppTab> {
             _currentUrl.isNotEmpty ? _currentUrl : _urlCtrl.text.trim();
       }
 
-      final action = await _showConfirmDialog(defaultName, version, url);
-      if (action != _ConfirmAction.save) return;
+      final confirm = await _showConfirmDialog(defaultName, version, url);
+      if (confirm == null || confirm.action != _ConfirmAction.save) return;
 
       if (version == null || version.trim().isEmpty) {
         _snack('版本号提取失败，无法保存');
@@ -723,6 +734,18 @@ class _NewAppTabState extends State<NewAppTab> {
         rule: _rule,
       );
       storage.addApp(entry);
+      if (confirm.saveAsTemplate) {
+        final tplName = confirm.templateName.trim();
+        if (tplName.isNotEmpty) {
+          storage.addTemplate(RuleTemplate(
+            id: const Uuid().v4(),
+            name: tplName,
+            rule: _rule.copy(),
+            createdAt: DateTime.now(),
+          ));
+          AppLogger.instance.success('已保存模板：$tplName');
+        }
+      }
       await storage.saveNow(summary: '新增应用：${entry.name}');
       AppLogger.instance.success('新增应用：${entry.name}');
 
@@ -732,7 +755,7 @@ class _NewAppTabState extends State<NewAppTab> {
     }
   }
 
-  Future<_ConfirmAction?> _showConfirmDialog(
+  Future<_ConfirmResult?> _showConfirmDialog(
     String defaultName,
     String? version,
     String? url,
@@ -740,9 +763,13 @@ class _NewAppTabState extends State<NewAppTab> {
     _nameOverrideCtrl.text = defaultName;
     final versionOk = version != null && version.trim().isNotEmpty;
     final urlOk = url != null && url.trim().isNotEmpty;
-    return showDialog<_ConfirmAction>(
+    var saveAsTemplate = false;
+    final tplNameCtrl = TextEditingController(text: defaultName);
+    return showDialog<_ConfirmResult>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setLocal) {
+          return AlertDialog(
         title: const Text('确认保存'),
         content: SizedBox(
           width: 560,
@@ -847,24 +874,42 @@ class _NewAppTabState extends State<NewAppTab> {
                     hintText: '例如：开发工具、浏览器',
                   ),
                 ),
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Checkbox(
+                      value: saveAsTemplate,
+                      onChanged: (v) =>
+                          setLocal(() => saveAsTemplate = v ?? false),
+                    ),
+                    const Expanded(
+                      child: Text(
+                        '同时保存为模板（便于以后快速新建同类应用）',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+                if (saveAsTemplate)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: TextField(
+                      controller: tplNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '模板名称',
+                        hintText: '例如：GitHub Releases 页',
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, _ConfirmAction.back),
-            child: const Text('返回修改'),
-          ),
-          FilledButton(
-            onPressed: (versionOk && urlOk)
-                ? () => Navigator.pop(ctx, _ConfirmAction.save)
-                : null,
-            child: const Text('确认保存'),
-          ),
-        ],
+        );
+        },
       ),
-    );
+    ).whenComplete(() => tplNameCtrl.dispose());
   }
 
   Widget _previewRow(String label, String value, {bool ok = true, int? matched}) {
@@ -967,6 +1012,27 @@ class _NewAppTabState extends State<NewAppTab> {
       ),
       child: Row(
         children: [
+          if (context.watch<StorageService>().templates.isNotEmpty) ...[
+            PopupMenuButton<RuleTemplate>(
+              tooltip: '从模板开始',
+              icon: const Icon(AppIcons.template, size: 18),
+              onSelected: _applyTemplate,
+              itemBuilder: (ctx) => context
+                  .read<StorageService>()
+                  .templates
+                  .map(
+                    (t) => PopupMenuItem<RuleTemplate>(
+                      value: t,
+                      child: Text(
+                        t.name,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(width: 4),
+          ],
           Expanded(
             child: TextField(
               controller: _urlCtrl,
@@ -1100,6 +1166,30 @@ class _NewAppTabState extends State<NewAppTab> {
       icon: const Icon(AppIcons.close, size: 16),
       label: const Text('取消定位', style: TextStyle(fontSize: 12)),
     );
+  }
+
+  void _applyTemplate(RuleTemplate tpl) {
+    setState(() {
+      _rule.pageUrl = tpl.rule.pageUrl;
+      _rule.appName = tpl.rule.appName.copy();
+      _rule.version = tpl.rule.version.copy();
+      _rule.updateDate = tpl.rule.updateDate.copy();
+      _rule.downloadLink = tpl.rule.downloadLink.copy();
+      _rule.sha256 = tpl.rule.sha256.copy();
+      _rule.fileSize = tpl.rule.fileSize.copy();
+      _rule.waitAfterLoadMs = tpl.rule.waitAfterLoadMs;
+      if (tpl.rule.pageUrl.trim().isNotEmpty) {
+        _urlCtrl.text = tpl.rule.pageUrl;
+      }
+      _previewAppName = null;
+      _previewVersion = null;
+      _previewUpdateDate = null;
+      _previewDownloadUrl = null;
+      _previewSha256 = null;
+      _previewFileSize = null;
+      _fieldMatchedCounts.clear();
+    });
+    _snack('已应用模板：${tpl.name}。点「加载」后再点「完成」即可预览');
   }
 
   Widget _locateButton(NewAppField field, {bool required = false}) {
