@@ -8,7 +8,9 @@ import 'package:http/http.dart' as http;
 import '../models/scrape_rule.dart';
 import '../models/settings.dart';
 import '../utils/hashing.dart';
+import 'logger.dart';
 import 'proxy_service.dart';
+import 'webview_fetcher.dart';
 
 /// 下载链接候选（anchor 模式下）。
 class AnchorCandidate {
@@ -56,6 +58,94 @@ class ScraperService {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
       'AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/122.0.0.0 Safari/537.36';
+
+  /// 抓取并应用规则（优先使用内嵌浏览器获取实时 DOM）。
+  ///
+  /// 分发策略：
+  /// - `settings.useBrowserFetch == true` → 先用 [WebViewFetcher.fetchHtml]
+  ///   拿实时 HTML，再用 [parseFromHtml] 解析；浏览器抓取失败时降级 HTTP。
+  /// - `settings.useBrowserFetch == false` → 直接走 [scrape]（http 直抓）。
+  ///
+  /// 动态页面（GitHub Releases 资产列表等）建议保持开关开启；
+  /// 静态页面或对速度有要求时可关闭。
+  static Future<ScrapeResult> scrapeWithBestStrategy({
+    required ScrapeRule rule,
+    required AppSettings settings,
+    required bool useGlobalProxy,
+    required String ownProxyUrl,
+    int? timeoutSeconds,
+    String? appId,
+  }) async {
+    if (rule.pageUrl.trim().isEmpty) {
+      return ScrapeResult(
+        success: false,
+        errors: ['规则未设置抓取页面 URL'],
+      );
+    }
+
+    if (!settings.useBrowserFetch) {
+      return scrape(
+        rule: rule,
+        settings: settings,
+        useGlobalProxy: useGlobalProxy,
+        ownProxyUrl: ownProxyUrl,
+        timeoutSeconds: timeoutSeconds,
+        appId: appId,
+      );
+    }
+
+    final proxyCfg = ProxyService.resolve(
+      settings: settings,
+      useGlobalProxy: useGlobalProxy,
+      ownProxyUrl: ownProxyUrl,
+    );
+    final proxyUrl = proxyCfg.configured ? proxyCfg.fullUrl : null;
+
+    final requestedSeconds = timeoutSeconds ?? settings.requestTimeoutSeconds;
+    final effectiveTimeout = requestedSeconds < 30
+        ? const Duration(seconds: 30)
+        : Duration(seconds: requestedSeconds);
+
+    final waitMs = rule.waitAfterLoadMs > 0 ? rule.waitAfterLoadMs : 800;
+
+    try {
+      final html = await WebViewFetcher.fetchHtml(
+        url: rule.pageUrl,
+        proxyUrl: proxyUrl,
+        timeout: effectiveTimeout,
+        waitAfterLoad: Duration(milliseconds: waitMs),
+      );
+      final result = parseFromHtml(html, rule);
+      if (result.success) return result;
+
+      AppLogger.instance.warning(
+        '浏览器抓取未拿到完整结果，尝试 HTTP 兜底：${result.errors.join('；')}',
+        appId: appId,
+      );
+      final fallback = await scrape(
+        rule: rule,
+        settings: settings,
+        useGlobalProxy: useGlobalProxy,
+        ownProxyUrl: ownProxyUrl,
+        timeoutSeconds: timeoutSeconds,
+        appId: appId,
+      );
+      return fallback.success ? fallback : result;
+    } catch (e) {
+      AppLogger.instance.warning(
+        '浏览器抓取失败，降级 HTTP：$e',
+        appId: appId,
+      );
+      return scrape(
+        rule: rule,
+        settings: settings,
+        useGlobalProxy: useGlobalProxy,
+        ownProxyUrl: ownProxyUrl,
+        timeoutSeconds: timeoutSeconds,
+        appId: appId,
+      );
+    }
+  }
 
   /// 抓取并应用规则。
   static Future<ScrapeResult> scrape({
@@ -116,68 +206,7 @@ class ScraperService {
       }
 
       final htmlText = _decodeBody(resp);
-      final doc = html_parser.parse(htmlText);
-
-      final appName = _applyField(rule.appName, doc, errors, '应用名');
-      final version = _applyField(rule.version, doc, errors, '版本号');
-      final updateDate =
-          _applyField(rule.updateDate, doc, errors, '更新日期');
-      final sha256 = _applyField(rule.sha256, doc, errors, 'SHA256');
-      final fileSizeRaw =
-          _applyField(rule.fileSize, doc, errors, '文件大小');
-      final fileSize = fileSizeRaw == null
-          ? null
-          : HashingUtil.parseSizeText(fileSizeRaw);
-
-      String? downloadUrl;
-      final anchors = <AnchorCandidate>[];
-      final dl = rule.downloadLink;
-      if (dl.mode == DownloadLinkMode.anchor) {
-        final candidates = _collectAnchors(doc, dl.base, rule.pageUrl);
-        anchors.addAll(candidates);
-        if (candidates.isEmpty) {
-          warnings.add('下载链接：定位范围内未找到 a 标签，可改用通用匹配模式');
-        } else if (dl.selectedAnchorIndex < 0 ||
-            dl.selectedAnchorIndex >= candidates.length) {
-          warnings.add(
-            '下载链接：期望第 ${dl.selectedAnchorIndex + 1} 个 a 标签，'
-            '但只找到 ${candidates.length} 个',
-          );
-        } else {
-          downloadUrl = candidates[dl.selectedAnchorIndex].absoluteUrl;
-        }
-      } else {
-        final generic = _applyGenericDownload(doc, dl.base, errors);
-        if (generic != null) {
-          downloadUrl = _resolveUrl(rule.pageUrl, generic);
-        }
-      }
-
-      final success = version != null &&
-          version.isNotEmpty &&
-          downloadUrl != null &&
-          downloadUrl.isNotEmpty;
-      if (!success) {
-        if (version == null || version.isEmpty) {
-          errors.add('未提取到版本号');
-        }
-        if (downloadUrl == null || downloadUrl.isEmpty) {
-          errors.add('未提取到下载链接');
-        }
-      }
-
-      return ScrapeResult(
-        success: success,
-        appName: appName,
-        version: version,
-        updateDate: updateDate,
-        downloadUrl: downloadUrl,
-        sha256: sha256,
-        fileSize: fileSize,
-        anchors: anchors,
-        errors: errors,
-        warnings: warnings,
-      );
+      return parseFromHtml(htmlText, rule);
     } on ProxyUnavailableException catch (e) {
       errors.add(e.message);
       return ScrapeResult(success: false, errors: errors);
@@ -190,6 +219,82 @@ class ScraperService {
     } finally {
       client?.close();
     }
+  }
+
+  /// 纯 HTML 解析：输入已获取到的页面 HTML 字符串，套用规则提取字段。
+  ///
+  /// 供 HTTP 抓取（[scrape]）和 WebView 实时抓取复用。不负责获取 HTML。
+  static ScrapeResult parseFromHtml(String htmlText, ScrapeRule rule) {
+    final errors = <String>[];
+    final warnings = <String>[];
+
+    dom.Document doc;
+    try {
+      doc = html_parser.parse(htmlText);
+    } catch (e) {
+      errors.add('HTML 解析失败：$e');
+      return ScrapeResult(success: false, errors: errors);
+    }
+
+    final appName = _applyField(rule.appName, doc, errors, '应用名');
+    final version = _applyField(rule.version, doc, errors, '版本号');
+    final updateDate =
+        _applyField(rule.updateDate, doc, errors, '更新日期');
+    final sha256 = _applyField(rule.sha256, doc, errors, 'SHA256');
+    final fileSizeRaw = _applyField(rule.fileSize, doc, errors, '文件大小');
+    final fileSize = fileSizeRaw == null
+        ? null
+        : HashingUtil.parseSizeText(fileSizeRaw);
+
+    String? downloadUrl;
+    final anchors = <AnchorCandidate>[];
+    final dl = rule.downloadLink;
+    if (dl.mode == DownloadLinkMode.anchor) {
+      final candidates = _collectAnchors(doc, dl.base, rule.pageUrl);
+      anchors.addAll(candidates);
+      if (candidates.isEmpty) {
+        warnings.add('下载链接：定位范围内未找到 a 标签，可改用通用匹配模式');
+      } else if (dl.selectedAnchorIndex < 0 ||
+          dl.selectedAnchorIndex >= candidates.length) {
+        warnings.add(
+          '下载链接：期望第 ${dl.selectedAnchorIndex + 1} 个 a 标签，'
+          '但只找到 ${candidates.length} 个',
+        );
+      } else {
+        downloadUrl = candidates[dl.selectedAnchorIndex].absoluteUrl;
+      }
+    } else {
+      final generic = _applyGenericDownload(doc, dl.base, errors);
+      if (generic != null) {
+        downloadUrl = _resolveUrl(rule.pageUrl, generic);
+      }
+    }
+
+    final success = version != null &&
+        version.isNotEmpty &&
+        downloadUrl != null &&
+        downloadUrl.isNotEmpty;
+    if (!success) {
+      if (version == null || version.isEmpty) {
+        errors.add('未提取到版本号');
+      }
+      if (downloadUrl == null || downloadUrl.isEmpty) {
+        errors.add('未提取到下载链接');
+      }
+    }
+
+    return ScrapeResult(
+      success: success,
+      appName: appName,
+      version: version,
+      updateDate: updateDate,
+      downloadUrl: downloadUrl,
+      sha256: sha256,
+      fileSize: fileSize,
+      anchors: anchors,
+      errors: errors,
+      warnings: warnings,
+    );
   }
 
   // ============ 内部工具 ============

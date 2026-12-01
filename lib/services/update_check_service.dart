@@ -158,7 +158,7 @@ class UpdateCheckService {
     // 2. 抓取官网版本。
     ScrapeResult scrape;
     try {
-      scrape = await ScraperService.scrape(
+      scrape = await ScraperService.scrapeWithBestStrategy(
         rule: app.rule,
         settings: settings,
         useGlobalProxy: app.useGlobalProxy,

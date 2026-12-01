@@ -575,6 +575,23 @@ class _SettingsTabState extends State<SettingsTab> {
               _sectionCard(
                 title: '高级',
                 children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('优先使用浏览器实时抓取',
+                        style: TextStyle(fontSize: 13)),
+                    subtitle: const Text(
+                      '检查更新时用内置浏览器加载页面再取内容，'
+                      '能覆盖动态加载的页面（如 GitHub Releases）。'
+                      '关闭后改用直接请求，更快但可能抓不全。',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: s.useBrowserFetch,
+                    onChanged: (v) {
+                      final next = s.copy()..useBrowserFetch = v;
+                      _updateDraft(next, summary: v ? '启用实时抓取' : '关闭实时抓取');
+                    },
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Expanded(

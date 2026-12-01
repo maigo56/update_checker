@@ -126,7 +126,7 @@ class AppActionService {
 
     // 重新抓一次页面拿下载链接（页面可能有动态地址）。
     app.lastError = null;
-    final scrape = await ScraperService.scrape(
+    final scrape = await ScraperService.scrapeWithBestStrategy(
       rule: app.rule,
       settings: settings,
       useGlobalProxy: app.useGlobalProxy,
@@ -195,7 +195,7 @@ class AppActionService {
     var expectedSha = '';
     if (app.rule.sha256.configured) {
       try {
-        final shaScrape = await ScraperService.scrape(
+        final shaScrape = await ScraperService.scrapeWithBestStrategy(
           rule: app.rule,
           settings: settings,
           useGlobalProxy: app.useGlobalProxy,
