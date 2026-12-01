@@ -198,10 +198,15 @@ class NewAppTab extends StatefulWidget {
   final int tabId;
   final VoidCallback onFinished;
 
+  /// 可选的初始地址。非空时会在 WebView 就绪后自动加载。
+  /// 用于「从应用列表点 🌐 打开新 tab」这个入口。
+  final String? initialUrl;
+
   const NewAppTab({
     super.key,
     required this.tabId,
     required this.onFinished,
+    this.initialUrl,
   });
 
   @override
@@ -243,7 +248,8 @@ class _NewAppTabState extends State<NewAppTab> {
   @override
   void initState() {
     super.initState();
-    _urlCtrl.text = 'https://';
+    final seed = widget.initialUrl?.trim();
+    _urlCtrl.text = (seed != null && seed.isNotEmpty) ? seed : 'https://';
   }
 
   @override
@@ -1157,7 +1163,12 @@ class _NewAppTabState extends State<NewAppTab> {
               _browser = ctrl;
               if (mounted) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) setState(() => _pageReady = true);
+                  if (!mounted) return;
+                  setState(() => _pageReady = true);
+                  final seed = widget.initialUrl?.trim();
+                  if (seed != null && seed.isNotEmpty) {
+                    _loadUrl();
+                  }
                 });
               }
             },
