@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 
 Future<void> main() async {
@@ -27,6 +28,8 @@ Future<void> main() async {
 
   final storage = StorageService();
   await storage.init();
+
+  await NotificationService.instance.init();
 
   runApp(
     ChangeNotifierProvider<StorageService>.value(
