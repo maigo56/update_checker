@@ -174,6 +174,7 @@ class UpdateCheckService {
       app.lastError = scrape.errors.join('；');
       app.cachedInstalledVersion = installedStr;
       app.lastCheckedAt = DateTime.now();
+      app.consecutiveCheckFailures = app.consecutiveCheckFailures + 1;
       logger.error(
         '${app.name} 检查失败：${app.lastError}',
         appId: app.id,
@@ -197,6 +198,7 @@ class UpdateCheckService {
     app.lastCheckedAt = DateTime.now();
     app.status = hasUpdate ? AppRunStatus.hasUpdate : AppRunStatus.noUpdate;
     app.lastError = null;
+    app.consecutiveCheckFailures = 0;
 
     if (hasUpdate) {
       logger.success(
