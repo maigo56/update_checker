@@ -8,6 +8,7 @@ import 'archive_service.dart';
 import 'download_service.dart';
 import 'installer_service.dart';
 import 'logger.dart';
+import 'notification_service.dart';
 import 'scraper_service.dart';
 
 /// 下载结果。
@@ -142,6 +143,12 @@ class AppActionService {
       app.lastError = msg;
       onUpdated(app);
       logger.error('${app.name} 获取下载链接失败：$msg', appId: app.id);
+      NotificationService.instance.notifyDownloadFinished(
+        settings: settings,
+        appName: app.name,
+        success: false,
+        error: msg,
+      );
       return DownloadOutcome.fail(msg);
     }
 
@@ -187,6 +194,12 @@ class AppActionService {
       app.downloadProgress = -1;
       onUpdated(app);
       logger.error('${app.name} 下载失败：$msg', appId: app.id);
+      NotificationService.instance.notifyDownloadFinished(
+        settings: settings,
+        appName: app.name,
+        success: false,
+        error: msg,
+      );
       return DownloadOutcome.fail(msg);
     }
 
@@ -265,6 +278,12 @@ class AppActionService {
         logger.success('${app.name} 下载完成（$sizeText）', appId: app.id);
         break;
     }
+
+    NotificationService.instance.notifyDownloadFinished(
+      settings: settings,
+      appName: app.name,
+      success: true,
+    );
 
     return DownloadOutcome.ok(record);
   }
