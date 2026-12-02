@@ -254,6 +254,34 @@ class StorageService extends ChangeNotifier {
     saveDebounced(summary: '调整应用顺序');
   }
 
+  /// 把属于 [oldName] 的所有应用改到 [newName] 分组。
+  /// [newName] 为空表示把所有应用移出该分组（相当于删除分组）。
+  /// 返回被改动的应用数量。
+  Future<int> renameGroup(String oldName, String newName) async {
+    final trimmedOld = oldName.trim();
+    if (trimmedOld.isEmpty) return 0;
+    final trimmedNew = newName.trim();
+    var count = 0;
+    for (var i = 0; i < _apps.length; i++) {
+      if (_apps[i].group == trimmedOld) {
+        _apps[i].group = trimmedNew;
+        _apps[i].touch();
+        count++;
+      }
+    }
+    if (count > 0) {
+      await saveNow(
+        summary: trimmedNew.isEmpty
+            ? '删除分组：$trimmedOld'
+            : '重命名分组：$trimmedOld → $trimmedNew',
+      );
+    }
+    return count;
+  }
+
+  /// 删除分组（把组内所有应用变为未分组）。
+  Future<int> deleteGroup(String groupName) => renameGroup(groupName, '');
+
   AppEntry? findApp(String id) {
     for (final a in _apps) {
       if (a.id == id) return a;
