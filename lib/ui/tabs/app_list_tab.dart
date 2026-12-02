@@ -29,10 +29,10 @@ class AppListTab extends StatefulWidget {
   const AppListTab({super.key, this.onOpenUrlInTab});
 
   @override
-  State<AppListTab> createState() => _AppListTabState();
+  State<AppListTab> createState() => AppListTabState();
 }
 
-class _AppListTabState extends State<AppListTab> {
+class AppListTabState extends State<AppListTab> {
   String _groupFilter = '';
   bool _busy = false;
   UpdateCheckCancel? _checkCancel;
@@ -85,6 +85,15 @@ class _AppListTabState extends State<AppListTab> {
   void _cancelCheck() {
     _checkCancel?.cancel();
     AppLogger.instance.warning('正在取消检查…');
+  }
+
+  /// 供外部触发「一键检查全部更新」，例如托盘右键菜单。
+  ///
+  /// 内部复用 [_checkAll] 的忙碌保护，重复触发是安全的。
+  Future<void> triggerCheckAll() async {
+    if (!mounted) return;
+    final storage = context.read<StorageService>();
+    await _checkAll(storage);
   }
 
   Future<void> _checkOne(StorageService storage, AppEntry app) async {
