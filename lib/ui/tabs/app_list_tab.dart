@@ -659,8 +659,10 @@ class _AppListTabState extends State<AppListTab> {
   Widget _groupChip(String label, String value) {
     final selected = _groupFilter == value;
     final theme = Theme.of(context);
+    final isAll = value.isEmpty;
     return InkWell(
       onTap: () => setState(() => _groupFilter = value),
+      onLongPress: isAll ? null : () => _showGroupMenu(value),
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -686,6 +688,103 @@ class _AppListTabState extends State<AppListTab> {
         ),
       ),
     );
+  }
+
+  Future<void> _showGroupMenu(String groupName) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(AppIcons.edit, size: 20),
+              title: Text('重命名分组：$groupName'),
+              onTap: () => Navigator.pop(ctx, 'rename'),
+            ),
+            ListTile(
+              leading: const Icon(AppIcons.delete, size: 20),
+              title: const Text('删除分组（应用变为未分组）'),
+              onTap: () => Navigator.pop(ctx, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'rename') {
+      await _renameGroupDialog(groupName);
+    } else if (action == 'delete') {
+      await _deleteGroupConfirm(groupName);
+    }
+  }
+
+  Future<void> _renameGroupDialog(String oldName) async {
+    final ctrl = TextEditingController(text: oldName);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名分组'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '新分组名称',
+            hintText: '留空则把应用移出该分组',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null) return;
+    if (result == oldName) return;
+    final storage = context.read<StorageService>();
+    final count = await storage.renameGroup(oldName, result);
+    if (!mounted) return;
+    if (_groupFilter == oldName) {
+      setState(() => _groupFilter = result);
+    }
+    _snack('已更新 $count 个应用的分组');
+  }
+
+  Future<void> _deleteGroupConfirm(String groupName) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除分组'),
+        content: Text(
+          '确认删除分组「$groupName」？\n'
+          '组内应用不会被删除，只变成未分组。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除分组'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final storage = context.read<StorageService>();
+    final count = await storage.deleteGroup(groupName);
+    if (!mounted) return;
+    if (_groupFilter == groupName) {
+      setState(() => _groupFilter = '');
+    }
+    _snack('已移出 $count 个应用');
   }
 
   Widget _emptyState(BuildContext context) {
