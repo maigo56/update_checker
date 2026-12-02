@@ -330,6 +330,10 @@ class AppEntry {
   /// 上次检查时间。
   DateTime? lastCheckedAt;
 
+  /// 连续检查失败次数（含「抓到了页面但字段没提出来」）。
+  /// 连续 3 次及以上时，应用列表会红字提示规则可能失效。
+  int consecutiveCheckFailures;
+
   final DateTime createdAt;
   DateTime updatedAt;
 
@@ -368,6 +372,7 @@ class AppEntry {
     this.cachedUpdateDate = '',
     this.cachedInstalledVersion = '',
     this.lastCheckedAt,
+    this.consecutiveCheckFailures = 0,
     DateTime? createdAt,
     DateTime? updatedAt,
     this.status = AppRunStatus.idle,
@@ -426,6 +431,7 @@ class AppEntry {
         'cachedUpdateDate': cachedUpdateDate,
         'cachedInstalledVersion': cachedInstalledVersion,
         'lastCheckedAt': lastCheckedAt?.toIso8601String(),
+        'consecutiveCheckFailures': consecutiveCheckFailures,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -469,6 +475,8 @@ class AppEntry {
       cachedInstalledVersion:
           (j['cachedInstalledVersion'] as String?) ?? '',
       lastCheckedAt: DateTime.tryParse((j['lastCheckedAt'] as String?) ?? ''),
+      consecutiveCheckFailures:
+          (j['consecutiveCheckFailures'] as num?)?.toInt() ?? 0,
       createdAt: DateTime.tryParse((j['createdAt'] as String?) ?? ''),
       updatedAt: DateTime.tryParse((j['updatedAt'] as String?) ?? ''),
     );
