@@ -5,6 +5,7 @@ import '../models/settings.dart';
 import '../models/version.dart';
 import 'installed_version.dart';
 import 'logger.dart';
+import 'notification_service.dart';
 import 'scraper_service.dart';
 
 /// 取消令牌。
@@ -115,6 +116,15 @@ class UpdateCheckService {
     }
     await Future.wait(workers);
 
+    // 批量检查完成后发通知（条件由 NotificationService 内部判断）。
+    NotificationService.instance.notifyCheckFinished(
+      settings: settings,
+      total: total,
+      hasUpdate: hasUpdate,
+      failed: failed,
+      cancelled: cancelled,
+    );
+
     return UpdateCheckReport(
       total: apps.length,
       checked: done,
@@ -175,6 +185,11 @@ class UpdateCheckService {
       app.cachedInstalledVersion = installedStr;
       app.lastCheckedAt = DateTime.now();
       app.consecutiveCheckFailures = app.consecutiveCheckFailures + 1;
+      NotificationService.instance.notifyRuleBroken(
+        settings: settings,
+        appName: app.name,
+        consecutiveFailures: app.consecutiveCheckFailures,
+      );
       logger.error(
         '${app.name} 检查失败：${app.lastError}',
         appId: app.id,
