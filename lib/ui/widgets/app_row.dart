@@ -181,6 +181,30 @@ class AppRow extends StatelessWidget {
                   color: app.disabled ? theme.disabledColor : null,
                 ),
               ),
+              if (app.consecutiveCheckFailures >= 3) ...[
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    const Icon(
+                      AppIcons.warning,
+                      size: 11,
+                      color: AppTheme.error,
+                    ),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: Text(
+                        '规则可能已失效（连续 ${app.consecutiveCheckFailures} 次检查失败）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppTheme.error,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 2),
               Row(
                 children: [
