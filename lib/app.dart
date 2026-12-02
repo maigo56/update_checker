@@ -39,6 +39,7 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
   final List<int> _newTabIds = [];
   final Map<int, String?> _newTabInitialUrls = {};
   int _nextNewTabId = 1;
+  final GlobalKey<AppListTabState> _appListKey = GlobalKey<AppListTabState>();
 
   int get _totalTabs => 2 + _newTabIds.length;
 
@@ -75,6 +76,8 @@ class _HomeShellState extends State<HomeShell> with WindowListener, TrayListener
     try {
       await trayManager.setToolTip('update_checker');
       await trayManager.setContextMenu(Menu(items: [
+        MenuItem(key: 'checkAll', label: '立即检查全部更新'),
+        MenuItem.separator(),
         MenuItem(key: 'toggle', label: '显示/隐藏主界面'),
         MenuItem.separator(),
         MenuItem(key: 'exit', label: '退出'),
@@ -165,7 +168,9 @@ if (\$ico) {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
-    if (menuItem.key == 'toggle') {
+    if (menuItem.key == 'checkAll') {
+      _appListKey.currentState?.triggerCheckAll();
+    } else if (menuItem.key == 'toggle') {
       final visible = await windowManager.isVisible();
       if (visible) {
         await windowManager.hide();
@@ -229,6 +234,7 @@ if (\$ico) {
   Widget build(BuildContext context) {
     final pages = <Widget>[
       AppListTab(
+        key: _appListKey,
         onOpenUrlInTab: (url) => _openNewAppTab(initialUrl: url),
       ),
       for (final id in _newTabIds)
