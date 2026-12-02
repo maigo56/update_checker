@@ -6,6 +6,9 @@
     <!-- Android 8.0+ 拉起系统安装器所需 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Android 13+ 通知权限（定时检查完成、下载完成、规则失效等） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="update_checker"
         android:name="${applicationName}"
