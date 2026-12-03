@@ -63,13 +63,14 @@ class ProxyService {
     final io = HttpClient()
       ..connectionTimeout = Duration(seconds: timeoutSeconds);
 
-    final proxySettings = cfg.username.isNotEmpty
-        ? ProxySettings.socks5(
-            'socks5://${cfg.host}:${cfg.port}',
-            username: cfg.username,
-            password: cfg.password,
-          )
-        : ProxySettings.socks5('socks5://${cfg.host}:${cfg.port}');
+    final host = InternetAddress.tryParse(cfg.host) ??
+        (InternetAddress(cfg.host, type: InternetAddressType.unix));
+    final proxySettings = ProxySettings(
+      host,
+      cfg.port,
+      username: cfg.username.isEmpty ? null : cfg.username,
+      password: cfg.password.isEmpty ? null : cfg.password,
+    );
 
     SocksTCPClient.assignToHttpClient(io, [proxySettings]);
     return IOClient(io);
