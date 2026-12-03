@@ -336,7 +336,7 @@ class _SettingsTabState extends State<SettingsTab> {
                             ),
                             DropdownMenuItem(
                               value: ProxyType.socks5,
-                              child: Text('SOCKS5（暂未启用）'),
+                              child: Text('SOCKS5 代理'),
                             ),
                           ],
                           onChanged: (v) {
@@ -424,7 +424,8 @@ class _SettingsTabState extends State<SettingsTab> {
                       const Padding(
                         padding: EdgeInsets.only(top: 6),
                         child: Text(
-                          'SOCKS5 将在后续版本支持；当前可先用 HTTP/HTTPS 代理。',
+                          '提示：SOCKS5 对检查更新和下载有效，但内置浏览器'
+                          '（新增应用页）在 Windows 上走系统代理，可能仍直连。',
                           style: TextStyle(
                             fontSize: 11,
                             color: AppTheme.warning,
