@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:socks5_proxy/socks_client.dart';
 
 import '../models/settings.dart';
 import 'logger.dart';
@@ -51,10 +52,27 @@ class ProxyService {
         return _buildHttpProxyClient(cfg, timeoutSeconds);
 
       case ProxyType.socks5:
-        throw ProxyUnavailableException(
-          'SOCKS5 代理暂未启用（计划在后续版本补上），请暂时改用 HTTP/HTTPS 代理或直连。',
-        );
+        return _buildSocks5Client(cfg, timeoutSeconds);
     }
+  }
+
+  static http.Client _buildSocks5Client(
+    ProxyConfig cfg,
+    int timeoutSeconds,
+  ) {
+    final io = HttpClient()
+      ..connectionTimeout = Duration(seconds: timeoutSeconds);
+
+    final proxySettings = cfg.username.isNotEmpty
+        ? ProxySettings.socks5(
+            'socks5://${cfg.host}:${cfg.port}',
+            username: cfg.username,
+            password: cfg.password,
+          )
+        : ProxySettings.socks5('socks5://${cfg.host}:${cfg.port}');
+
+    SocksTCPClient.assignToHttpClient(io, [proxySettings]);
+    return IOClient(io);
   }
 
   static http.Client _buildHttpProxyClient(
@@ -142,9 +160,6 @@ class ProxyService {
     if (cfg.type == ProxyType.none) return null;
     if (cfg.host.trim().isEmpty) return '代理主机不能为空';
     if (cfg.port <= 0 || cfg.port > 65535) return '代理端口必须在 1~65535 之间';
-    if (cfg.type == ProxyType.socks5) {
-      return 'SOCKS5 代理暂未启用，请改用 HTTP/HTTPS 代理或直连';
-    }
     return null;
   }
 }
