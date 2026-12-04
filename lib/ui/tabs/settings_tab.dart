@@ -270,6 +270,81 @@ class _SettingsTabState extends State<SettingsTab> {
     _snack('日志已清空');
   }
 
+  Future<void> _exportData() async {
+    final storage = context.read<StorageService>();
+    final jsonStr = storage.exportToJson();
+    final dir = await FilePicker.getDirectoryPath(
+      dialogTitle: '选择导出目录',
+    );
+    if (dir == null) return;
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final ts = '${now.year}${two(now.month)}${two(now.day)}_'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    final sep = Platform.pathSeparator;
+    final filePath = '$dir${sep}update_checker_backup_$ts.json';
+    try {
+      await File(filePath).writeAsString(jsonStr, flush: true);
+      _snack('已导出到 $filePath');
+      AppLogger.instance.success('已导出备份：$filePath');
+    } catch (e) {
+      _snack('导出失败：$e');
+    }
+  }
+
+  Future<void> _importData() async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: '选择备份文件',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    if (files.isEmpty) return;
+    final p = files.first.path;
+    if (p == null) {
+      _snack('无法读取文件路径');
+      return;
+    }
+    String content;
+    try {
+      content = await File(p).readAsString();
+    } catch (e) {
+      _snack('读取文件失败：$e');
+      return;
+    }
+
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导入数据'),
+        content: const Text(
+          '导入会追加备份里的应用和模板，不会覆盖已有的。确认继续？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    final err = await context.read<StorageService>().importFromJson(content);
+    if (!mounted) return;
+    if (err == null) {
+      _snack('导入成功');
+      AppLogger.instance.success('已从 $p 导入数据');
+    } else {
+      _snack(err);
+      AppLogger.instance.error('导入失败：$err');
+    }
+  }
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -657,6 +732,37 @@ class _SettingsTabState extends State<SettingsTab> {
                         onPressed: _clearLogs,
                         icon: const Icon(AppIcons.delete, size: 16),
                         label: const Text('清空日志',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _sectionCard(
+                title: '数据备份',
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '导出的 JSON 包含全部应用配置、模板和全局设置，'
+                      '可在其它设备上导入恢复。导入为追加模式，不会覆盖已有数据。',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _exportData,
+                        icon: const Icon(AppIcons.download, size: 16),
+                        label: const Text('导出备份',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _importData,
+                        icon: const Icon(Icons.upload_file, size: 16),
+                        label: const Text('导入备份',
                             style: TextStyle(fontSize: 12)),
                       ),
                     ],
