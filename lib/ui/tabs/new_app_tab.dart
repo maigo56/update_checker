@@ -16,6 +16,7 @@ import '../platform/webview_box.dart';
 import '../theme.dart';
 import '../widgets/element_picker.dart';
 import '../widgets/side_filter_panel.dart';
+import '../widgets/trigger_event_editor.dart';
 
 enum NewAppField {
   appName('应用名'),
@@ -241,6 +242,7 @@ class _NewAppTabState extends State<NewAppTab> {
   String _currentUrl = '';
 
   NewAppField? _pickingField;
+  bool _pickingEvent = false;
   PickerSelection? _selection;
   Timer? _pollTimer;
 
@@ -343,7 +345,7 @@ class _NewAppTabState extends State<NewAppTab> {
   void _startPolling() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 200), (_) async {
-      if (_pickingField == null) return;
+      if (_pickingField == null && !_pickingEvent) return;
       final raw = await _browser?.evalJs('window.ucInfo();');
       final sel = PickerJs.parseSelection(raw);
       if (sel == null || !mounted) return;
@@ -360,9 +362,29 @@ class _NewAppTabState extends State<NewAppTab> {
     if (mounted) {
       setState(() {
         _pickingField = null;
+        _pickingEvent = false;
         _selection = null;
       });
     }
+  }
+
+  Future<void> _startPickingEvent() async {
+    if (_browser == null) {
+      _snack('浏览器尚未就绪，请稍候');
+      return;
+    }
+    if (!_hasContent) {
+      _snack('请先在上方地址栏输入网址并点击加载');
+      return;
+    }
+    await _browser!.evalJs(PickerJs.install);
+    await _browser!.evalJs('window.ucStart();');
+    setState(() {
+      _pickingEvent = true;
+      _pickingField = null;
+      _selection = null;
+    });
+    _startPolling();
   }
 
   Future<void> _navigate(String jsCall) async {
@@ -377,9 +399,17 @@ class _NewAppTabState extends State<NewAppTab> {
   }
 
   Future<void> _confirmPick() async {
-    final field = _pickingField;
     final sel = _selection;
-    if (field == null || sel == null) {
+    if (sel == null) {
+      _snack('请先在网页上点选一个元素');
+      return;
+    }
+    if (_pickingEvent) {
+      await _confirmEventPick(sel);
+      return;
+    }
+    final field = _pickingField;
+    if (field == null) {
       _snack('请先在网页上点选一个元素');
       return;
     }
@@ -423,6 +453,67 @@ class _NewAppTabState extends State<NewAppTab> {
 
     await _stopPicking();
     await _openSideFilter(field, effectiveSel);
+  }
+
+  Future<void> _confirmEventPick(PickerSelection sel) async {
+    await _stopPicking();
+    final matchesRaw = await _browser?.evalJs(
+      PickerJs.buildListMatchesScript(sel.selector),
+    );
+    final matches = PickerJs.parseMatches(matchesRaw);
+    if (matches == null) {
+      _snack('无法扫描页面上的匹配元素，请重试');
+      return;
+    }
+    var chosenNth = sel.nth;
+    if (matches.count > 1) {
+      final picked = await showDialog<int>(
+        context: context,
+        builder: (ctx) => _MatchPickerDialog(
+          fieldLabel: '触发事件目标',
+          matches: matches,
+          initialIndex: sel.nth,
+        ),
+      );
+      if (picked == null) return;
+      chosenNth = picked;
+    }
+    if (!mounted) return;
+    final editor = await showDialog<TriggerEvent>(
+      context: context,
+      builder: (ctx) => TriggerEventEditor(
+        selector: sel.selector,
+        matchedCount: matches.count,
+        initial: TriggerEvent(selector: sel.selector, nth: chosenNth),
+      ),
+    );
+    if (editor == null) return;
+    setState(() {
+      _rule.triggerEvents.add(editor);
+    });
+    _snack('已添加触发事件（共 ${_rule.triggerEvents.length} 个）');
+  }
+
+  Future<void> _editEvent(int index) async {
+    final current = _rule.triggerEvents[index];
+    final editor = await showDialog<TriggerEvent>(
+      context: context,
+      builder: (ctx) => TriggerEventEditor(
+        selector: current.selector,
+        matchedCount: 0,
+        initial: current,
+      ),
+    );
+    if (editor == null) return;
+    setState(() {
+      _rule.triggerEvents[index] = editor;
+    });
+  }
+
+  Future<void> _removeEvent(int index) async {
+    setState(() {
+      _rule.triggerEvents.removeAt(index);
+    });
   }
 
   Future<void> _openSideFilter(
@@ -1117,32 +1208,39 @@ class _NewAppTabState extends State<NewAppTab> {
         color: theme.colorScheme.surface,
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
-      child: LayoutBuilder(builder: (ctx, c) {
-        if (c.maxWidth >= 700) {
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LayoutBuilder(builder: (ctx, c) {
+            if (c.maxWidth >= 700) {
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ...requiredButtons,
+                    const SizedBox(width: 4),
+                    ...optionalButtons,
+                    const SizedBox(width: 4),
+                    _buildEventButton(),
+                    if (_pickingField != null || _pickingEvent) ...[
+                      const SizedBox(width: 8),
+                      _buildCancelButton(),
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            return Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ...requiredButtons,
-                const SizedBox(width: 4),
-                ...optionalButtons,
-                if (_pickingField != null) ...[
-                  const SizedBox(width: 8),
+                if (_locateExpanded) ...optionalButtons,
+                if (_locateExpanded) _buildEventButton(),
+                if (_pickingField != null || _pickingEvent)
                   _buildCancelButton(),
-                ],
-              ],
-            ),
-          );
-        }
-
-        return Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ...requiredButtons,
-            if (_locateExpanded) ...optionalButtons,
-            if (_pickingField != null) _buildCancelButton(),
             InkWell(
               onTap: () =>
                   setState(() => _locateExpanded = !_locateExpanded),
@@ -1174,9 +1272,133 @@ class _NewAppTabState extends State<NewAppTab> {
                 ),
               ),
             ),
+              ],
+            );
+          }),
+          if (_rule.triggerEvents.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            _buildEventList(),
           ],
-        );
-      }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEventButton() {
+    final hasEvents = _rule.triggerEvents.isNotEmpty;
+    final picking = _pickingEvent;
+    final theme = Theme.of(context);
+    final label = hasEvents
+        ? 'Event（${_rule.triggerEvents.length}）'
+        : 'Event';
+    Color bg = Colors.transparent;
+    Color border = theme.dividerColor;
+    Color fg = theme.textTheme.bodyMedium?.color ?? Colors.black;
+    if (hasEvents) {
+      bg = AppTheme.success.withAlpha(22);
+      border = AppTheme.success.withAlpha(120);
+      fg = AppTheme.success;
+    }
+    if (picking) {
+      bg = theme.colorScheme.primary.withAlpha(30);
+      border = theme.colorScheme.primary;
+      fg = theme.colorScheme.primary;
+    }
+    return InkWell(
+      onTap: _hasContent && !_busy ? _startPickingEvent : null,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(picking ? Icons.bolt : AppIcons.add, size: 13, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              picking ? '拾取中…' : label,
+              style: TextStyle(fontSize: 12, color: fg),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEventList() {
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '触发事件：',
+          style: TextStyle(fontSize: 11, color: theme.disabledColor),
+        ),
+        for (var i = 0; i < _rule.triggerEvents.length; i++)
+          _buildEventChip(i),
+      ],
+    );
+  }
+
+  Widget _buildEventChip(int index) {
+    final e = _rule.triggerEvents[index];
+    final theme = Theme.of(context);
+    String typeLabel;
+    switch (e.type) {
+      case TriggerEventType.mouseover:
+        typeLabel = '悬停';
+        break;
+      case TriggerEventType.focus:
+        typeLabel = '聚焦';
+        break;
+      case TriggerEventType.custom:
+        typeLabel = '自定义';
+        break;
+      case TriggerEventType.click:
+      default:
+        typeLabel = '点击';
+    }
+    final label = e.type == TriggerEventType.custom
+        ? typeLabel
+        : '$typeLabel #${e.nth + 1}';
+    return InkWell(
+      onTap: () => _editEvent(index),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withAlpha(20),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: theme.colorScheme.primary.withAlpha(120)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${index + 1}. $label',
+              style: TextStyle(
+                fontSize: 11,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: () => _removeEvent(index),
+              child: Icon(
+                Icons.close,
+                size: 12,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1295,11 +1517,12 @@ class _NewAppTabState extends State<NewAppTab> {
               });
             },
           ),
-          if (_pickingField != null)
+          if (_pickingField != null || _pickingEvent)
             ElementPickerOverlay(
               key: _overlayKey,
               visible: true,
-              fieldLabel: _pickingField?.label ?? '',
+              fieldLabel:
+                  _pickingEvent ? '触发事件目标' : (_pickingField?.label ?? ''),
               currentSelector: _selection?.selector,
               onParent: () => _navigate('window.ucUp();'),
               onFirstChild: () => _navigate('window.ucDown();'),
