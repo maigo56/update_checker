@@ -304,6 +304,51 @@ class PickerJs {
     }
     return JSON.stringify(out);
   };
+
+  window.ucTriggerEvent = function(payloadJson) {
+    var p;
+    try { p = JSON.parse(payloadJson); } catch (e) {
+      return JSON.stringify({ ok: false, error: 'JSON parse failed' });
+    }
+    try {
+      var type = p.type || 'click';
+      if (type === 'custom') {
+        var js = p.customJs || '';
+        if (!js) {
+          return JSON.stringify({ ok: false, error: 'customJs empty' });
+        }
+        var res = (new Function(js))();
+        return JSON.stringify({
+          ok: true,
+          result: String(res == null ? '' : res)
+        });
+      }
+      var sel = p.selector || '';
+      var nth = p.nth || 0;
+      var list = document.querySelectorAll(sel);
+      if (nth < 0 || nth >= list.length) {
+        return JSON.stringify({
+          ok: false,
+          error: 'no match: ' + list.length
+        });
+      }
+      var el = list[nth];
+      if (type === 'click') {
+        el.click();
+      } else if (type === 'mouseover') {
+        el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+      } else if (type === 'focus') {
+        try { el.focus(); } catch (e2) {}
+        el.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+      } else {
+        return JSON.stringify({ ok: false, error: 'unknown type: ' + type });
+      }
+      return JSON.stringify({ ok: true });
+    } catch (e) {
+      return JSON.stringify({ ok: false, error: String(e) });
+    }
+  };
 })();
 ''';
 
@@ -380,6 +425,25 @@ class PickerJs {
     final json = jsonEncode(fields);
     final argLiteral = jsonEncode(json);
     return "window.ucExtractFields($argLiteral);";
+  }
+
+  /// 构造「触发某个事件」的 JS 调用语句。
+  ///
+  /// [type] 取 `click` / `mouseover` / `focus` / `custom`；
+  /// [customJs] 仅在 type == custom 时使用。
+  static String buildTriggerEventScript({
+    required String selector,
+    required int nth,
+    required String type,
+    required String customJs,
+  }) {
+    final payload = jsonEncode({
+      'selector': selector,
+      'nth': nth,
+      'type': type,
+      'customJs': customJs,
+    });
+    return 'window.ucTriggerEvent(${jsonEncode(payload)});';
   }
 
   /// 解析 `ucExtractFields` 的返回值。
