@@ -3,6 +3,9 @@ import 'dart:ui';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../models/scrape_rule.dart';
+import '../utils/picker_js.dart';
+
 /// 使用 [HeadlessInAppWebView] 在后台加载页面并返回最终 HTML。
 ///
 /// 相比 http 抓取，它能拿到 JS 执行后、动态插入的内容
@@ -18,11 +21,14 @@ class WebViewFetcher {
   /// [timeout] 为整次抓取的上限，超时抛 [TimeoutException]。
   /// [waitAfterLoad] 是在 `onLoadStop` 之后额外等待的时长，
   /// 用于让 SPA 页面完成异步数据填充（GitHub Releases 建议 800~1500ms）。
+  /// [triggerEvents] 是页面加载后、取 HTML 之前依次执行的事件序列
+  /// （例如点开「显示更多」按钮）；为空表示不执行任何事件。
   static Future<String> fetchHtml({
     required String url,
     String? proxyUrl,
     Duration timeout = const Duration(seconds: 30),
     Duration waitAfterLoad = const Duration(milliseconds: 800),
+    List<TriggerEvent> triggerEvents = const [],
   }) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) {
@@ -67,6 +73,28 @@ class WebViewFetcher {
         try {
           if (waitAfterLoad.inMilliseconds > 0) {
             await Future.delayed(waitAfterLoad);
+          }
+          if (triggerEvents.isNotEmpty) {
+            await controller.evaluateJavascript(source: PickerJs.install);
+            for (final ev in triggerEvents) {
+              if (ev.selector.trim().isEmpty &&
+                  ev.type != TriggerEventType.custom) {
+                continue;
+              }
+              await controller.evaluateJavascript(
+                source: PickerJs.buildTriggerEventScript(
+                  selector: ev.selector,
+                  nth: ev.nth,
+                  type: triggerEventTypeToString(ev.type),
+                  customJs: ev.customJs,
+                ),
+              );
+              if (ev.waitAfterMs > 0) {
+                await Future.delayed(Duration(milliseconds: ev.waitAfterMs));
+              }
+            }
+            // 事件执行完后再等一小段，让 DOM 稳定。
+            await Future.delayed(const Duration(milliseconds: 200));
           }
           final html = await controller.evaluateJavascript(
             source: 'document.documentElement.outerHTML;',
