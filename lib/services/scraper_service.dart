@@ -83,7 +83,11 @@ class ScraperService {
       );
     }
 
-    if (!settings.useBrowserFetch) {
+    final hasEvents = rule.triggerEvents.isNotEmpty;
+
+    // 配置了触发事件时，只能用浏览器加载页面才能执行事件；
+    // 即使全局关了浏览器抓取也必须走浏览器，否则事件不生效。
+    if (!settings.useBrowserFetch && !hasEvents) {
       return scrape(
         rule: rule,
         settings: settings,
@@ -114,9 +118,15 @@ class ScraperService {
         proxyUrl: proxyUrl,
         timeout: effectiveTimeout,
         waitAfterLoad: Duration(milliseconds: waitMs),
+        triggerEvents: rule.triggerEvents,
       );
       final result = parseFromHtml(html, rule);
       if (result.success) return result;
+
+      if (hasEvents) {
+        // 配置了事件，HTTP 路径无法执行事件，不能兜底。
+        return result;
+      }
 
       AppLogger.instance.warning(
         '浏览器抓取未拿到完整结果，尝试 HTTP 兜底：${result.errors.join('；')}',
@@ -132,6 +142,13 @@ class ScraperService {
       );
       return fallback.success ? fallback : result;
     } catch (e) {
+      if (hasEvents) {
+        // 配置了事件，HTTP 无法执行事件，直接报错而不是兜底。
+        return ScrapeResult(
+          success: false,
+          errors: ['浏览器抓取失败（配置了触发事件，无法用 HTTP 兜底）：$e'],
+        );
+      }
       AppLogger.instance.warning(
         '浏览器抓取失败，降级 HTTP：$e',
         appId: appId,
