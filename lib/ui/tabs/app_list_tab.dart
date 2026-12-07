@@ -687,6 +687,13 @@ class AppListTabState extends State<AppListTab> {
                 },
               ),
             ],
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: '编辑分组',
+              iconSize: 16,
+              onPressed: _showGroupManager,
+              icon: const Icon(AppIcons.edit),
+            ),
           ],
         ),
       ),
@@ -696,6 +703,26 @@ class AppListTabState extends State<AppListTab> {
   Future<void> _moveGroup(int from, int to) async {
     final storage = context.read<StorageService>();
     await storage.moveGroup(from, to);
+  }
+
+  Future<void> _showGroupManager() async {
+    final storage = context.read<StorageService>();
+    if (storage.groups.isEmpty) {
+      _snack('暂无分组');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _GroupManagerDialog(
+        groups: storage.groups,
+        onRename: (oldName, newName) async {
+          await storage.renameGroup(oldName, newName);
+        },
+        onDelete: (name) async {
+          await storage.deleteGroup(name);
+        },
+      ),
+    );
   }
 
   Widget _groupChip(
@@ -875,4 +902,152 @@ class _ExtractChoice {
   final String targetDir;
   final ArchiveConflictPolicy policy;
   _ExtractChoice({required this.targetDir, required this.policy});
+}
+
+/// 分组管理弹窗：列出全部分组，每行可重命名 / 删除。
+class _GroupManagerDialog extends StatefulWidget {
+  final List<String> groups;
+  final Future<void> Function(String oldName, String newName) onRename;
+  final Future<void> Function(String name) onDelete;
+
+  const _GroupManagerDialog({
+    required this.groups,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  @override
+  State<_GroupManagerDialog> createState() => _GroupManagerDialogState();
+}
+
+class _GroupManagerDialogState extends State<_GroupManagerDialog> {
+  late List<String> _groups;
+
+  @override
+  void initState() {
+    super.initState();
+    _groups = List.of(widget.groups);
+  }
+
+  Future<void> _handleRename(String oldName) async {
+    final ctrl = TextEditingController(text: oldName);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名分组'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '新分组名称',
+            hintText: '留空则把应用移出该分组',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (newName == null) return;
+    if (newName == oldName) return;
+    await widget.onRename(oldName, newName);
+    if (!mounted) return;
+    setState(() {
+      final idx = _groups.indexOf(oldName);
+      if (idx < 0) return;
+      if (newName.isEmpty) {
+        _groups.removeAt(idx);
+      } else {
+        _groups[idx] = newName;
+      }
+    });
+  }
+
+  Future<void> _handleDelete(String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除分组'),
+        content: Text(
+          '确认删除分组「$name」？\n组内应用不会被删除，只变成未分组。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除分组'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.onDelete(name);
+    if (!mounted) return;
+    setState(() => _groups.remove(name));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑分组'),
+      content: SizedBox(
+        width: 420,
+        child: _groups.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(child: Text('暂无分组')),
+              )
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: _groups.length,
+                separatorBuilder: (ctx, i) => const Divider(height: 1),
+                itemBuilder: (ctx, i) {
+                  final g = _groups[i];
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      g,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '重命名',
+                          iconSize: 18,
+                          onPressed: () => _handleRename(g),
+                          icon: const Icon(AppIcons.edit),
+                        ),
+                        IconButton(
+                          tooltip: '删除',
+                          iconSize: 18,
+                          onPressed: () => _handleDelete(g),
+                          icon: const Icon(AppIcons.delete),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }
