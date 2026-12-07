@@ -2,9 +2,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/app_entry.dart';
+import '../../models/scrape_rule.dart';
 import '../../models/settings.dart';
 import '../../models/version.dart';
 import '../theme.dart';
+import 'trigger_event_editor.dart';
 
 /// 应用设置弹窗（⚙）。
 ///
@@ -180,6 +182,9 @@ class _AppSettingsDialogState extends State<AppSettingsDialog> {
                     _archiveModeField(context),
                     const SizedBox(height: 8),
                     _conflictPolicyField(context),
+
+                    _sectionTitle('触发事件（抓取前执行）'),
+                    _triggerEventsField(context),
 
                     _sectionTitle('代理'),
                     _proxyField(context, globalUsesProxy),
@@ -543,6 +548,164 @@ class _AppSettingsDialogState extends State<AppSettingsDialog> {
         ],
       ],
     );
+  }
+
+  Widget _triggerEventsField(BuildContext context) {
+    final theme = Theme.of(context);
+    final events = _draft.rule.triggerEvents;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          events.isEmpty
+              ? '暂无触发事件；抓取时直接读取页面。'
+              : '将按下列顺序依次执行，然后再抓取页面内容。',
+          style: TextStyle(
+            fontSize: 11,
+            color: theme.textTheme.bodySmall?.color,
+          ),
+        ),
+        const SizedBox(height: 6),
+        for (var i = 0; i < events.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _buildEventRow(context, i, events[i]),
+          ),
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          onPressed: _addTriggerEvent,
+          icon: const Icon(AppIcons.add, size: 16),
+          label: const Text('手动添加事件', style: TextStyle(fontSize: 12)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEventRow(
+    BuildContext context,
+    int index,
+    TriggerEvent e,
+  ) {
+    final theme = Theme.of(context);
+    String typeLabel;
+    switch (e.type) {
+      case TriggerEventType.mouseover:
+        typeLabel = '悬停';
+        break;
+      case TriggerEventType.focus:
+        typeLabel = '聚焦';
+        break;
+      case TriggerEventType.custom:
+        typeLabel = '自定义 JS';
+        break;
+      case TriggerEventType.click:
+      default:
+        typeLabel = '点击';
+    }
+    final target = e.type == TriggerEventType.custom
+        ? typeLabel
+        : '$typeLabel #${e.nth + 1}';
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.dividerColor),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 22,
+            child: Text(
+              '${index + 1}.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(target, style: const TextStyle(fontSize: 12)),
+                if (e.selector.isNotEmpty)
+                  Text(
+                    e.selector,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      color: theme.disabledColor,
+                    ),
+                  ),
+                if (e.type == TriggerEventType.custom &&
+                    e.customJs.isNotEmpty)
+                  Text(
+                    e.customJs,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      color: theme.disabledColor,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Text(
+            '等待 ${e.waitAfterMs}ms',
+            style: TextStyle(fontSize: 10, color: theme.disabledColor),
+          ),
+          IconButton(
+            tooltip: '编辑',
+            iconSize: 16,
+            onPressed: () => _editTriggerEvent(index),
+            icon: const Icon(AppIcons.edit),
+          ),
+          IconButton(
+            tooltip: '删除',
+            iconSize: 16,
+            onPressed: () => setState(() {
+              _draft.rule.triggerEvents.removeAt(index);
+            }),
+            icon: const Icon(AppIcons.delete),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addTriggerEvent() async {
+    final editor = await showDialog<TriggerEvent>(
+      context: context,
+      builder: (ctx) => const TriggerEventEditor(
+        selector: '',
+        matchedCount: 0,
+      ),
+    );
+    if (editor == null) return;
+    setState(() {
+      _draft.rule.triggerEvents.add(editor);
+    });
+  }
+
+  Future<void> _editTriggerEvent(int index) async {
+    final current = _draft.rule.triggerEvents[index];
+    final editor = await showDialog<TriggerEvent>(
+      context: context,
+      builder: (ctx) => TriggerEventEditor(
+        selector: current.selector,
+        matchedCount: 0,
+        initial: current,
+      ),
+    );
+    if (editor == null) return;
+    setState(() {
+      _draft.rule.triggerEvents[index] = editor;
+    });
   }
 
   Widget _statusField(BuildContext context) {
