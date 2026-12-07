@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_entry.dart';
+import '../../models/download_record.dart';
 import '../../utils/hashing.dart';
 import '../theme.dart';
 
@@ -119,6 +120,66 @@ class AppRow extends StatelessWidget {
     return '${r.shortVersion}\n${r.shortDate}';
   }
 
+  /// 返回 SHA256 校验徽标；未配置或无需显示时返回 null。
+  Widget? _hashBadge() {
+    final r = app.lastDownload;
+    if (r == null) return null;
+    switch (r.hashStatus) {
+      case HashCheckStatus.failed:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(AppIcons.warning, size: 11, color: AppTheme.error),
+            SizedBox(width: 2),
+            Text(
+              'SHA256 不符',
+              style: TextStyle(fontSize: 10, color: AppTheme.error),
+            ),
+          ],
+        );
+      case HashCheckStatus.error:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              AppIcons.warning,
+              size: 11,
+              color: AppTheme.warning,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              '校验未完成',
+              style: TextStyle(
+                fontSize: 10,
+                color: AppTheme.warning.withAlpha(230),
+              ),
+            ),
+          ],
+        );
+      case HashCheckStatus.passed:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              AppIcons.check,
+              size: 11,
+              color: AppTheme.success,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              '校验通过',
+              style: TextStyle(
+                fontSize: 10,
+                color: AppTheme.success.withAlpha(230),
+              ),
+            ),
+          ],
+        );
+      case HashCheckStatus.notConfigured:
+        return null;
+    }
+  }
+
   // ============ 桌面横向行 ============
 
   Widget _row(BuildContext context) {
@@ -235,6 +296,10 @@ class AppRow extends StatelessWidget {
                       color: _statusColor(context),
                     ),
                   ),
+                  if (_hashBadge() != null) ...[
+                    const SizedBox(width: 6),
+                    _hashBadge()!,
+                  ],
                   if (app.lastError != null && app.lastError!.isNotEmpty) ...[
                     const SizedBox(width: 6),
                     Flexible(
