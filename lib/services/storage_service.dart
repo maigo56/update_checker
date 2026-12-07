@@ -76,14 +76,45 @@ class StorageService extends ChangeNotifier {
   List<RuleTemplate> get templates => List.unmodifiable(_templates);
   AppSettings get settings => _settings;
 
-  /// 收集当前所有分组标签（去重，按首次出现顺序）。
+  /// 收集当前所有分组标签。
+  /// 顺序规则：先按 settings.groupOrder 中出现的顺序；
+  /// 未在 groupOrder 中的分组按首次出现顺序追加到末尾。
   List<String> get groups {
-    final set = <String>{};
+    final firstSeen = <String>[];
+    final seenSet = <String>{};
     for (final a in _apps) {
       final g = a.group.trim();
-      if (g.isNotEmpty) set.add(g);
+      if (g.isNotEmpty && seenSet.add(g)) {
+        firstSeen.add(g);
+      }
     }
-    return set.toList();
+    if (firstSeen.isEmpty) return const [];
+    final order = _settings.groupOrder;
+    final result = <String>[];
+    final picked = <String>{};
+    for (final g in order) {
+      if (seenSet.contains(g) && picked.add(g)) {
+        result.add(g);
+      }
+    }
+    for (final g in firstSeen) {
+      if (picked.add(g)) result.add(g);
+    }
+    return result;
+  }
+
+  /// 把分组从 [from] 移到 [to]（索引基于当前 [groups] 顺序）。
+  Future<void> moveGroup(int from, int to) async {
+    final current = groups;
+    if (from < 0 || from >= current.length) return;
+    if (to < 0 || to >= current.length) return;
+    if (from == to) return;
+    final list = List<String>.of(current);
+    final item = list.removeAt(from);
+    list.insert(to, item);
+    final next = _settings.copy()..groupOrder = list;
+    _settings = next;
+    await saveNow(summary: '调整分组顺序');
   }
 
   // ============ 生命周期 ============
