@@ -655,9 +655,37 @@ class AppListTabState extends State<AppListTab> {
         child: Row(
           children: [
             _groupChip('全部', ''),
-            for (final g in groups) ...[ 
+            for (var i = 0; i < groups.length; i++) ...[
               const SizedBox(width: 6),
-              _groupChip(g, g),
+              DragTarget<String>(
+                onWillAcceptWithDetails: (d) => d.data != groups[i],
+                onAcceptWithDetails: (d) {
+                  final from = groups.indexOf(d.data);
+                  if (from < 0) return;
+                  _moveGroup(from, i);
+                },
+                builder: (ctx, candidates, rejected) {
+                  final isTarget = candidates.isNotEmpty;
+                  final chip = _groupChip(
+                    groups[i],
+                    groups[i],
+                    draggable: true,
+                    highlighted: isTarget,
+                  );
+                  if (!isTarget) return chip;
+                  return Container(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: theme.colorScheme.primary,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    child: chip,
+                  );
+                },
+              ),
             ],
           ],
         ),
@@ -665,36 +693,61 @@ class AppListTabState extends State<AppListTab> {
     );
   }
 
-  Widget _groupChip(String label, String value) {
+  Future<void> _moveGroup(int from, int to) async {
+    final storage = context.read<StorageService>();
+    await storage.moveGroup(from, to);
+  }
+
+  Widget _groupChip(
+    String label,
+    String value, {
+    bool draggable = false,
+    bool highlighted = false,
+  }) {
     final selected = _groupFilter == value;
     final theme = Theme.of(context);
     final isAll = value.isEmpty;
-    return InkWell(
+    final emphasized = selected || highlighted;
+    final body = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: emphasized
+            ? theme.colorScheme.primary.withAlpha(30)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: emphasized
+              ? theme.colorScheme.primary
+              : theme.dividerColor,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          color: emphasized
+              ? theme.colorScheme.primary
+              : theme.textTheme.bodySmall?.color,
+        ),
+      ),
+    );
+    final tap = InkWell(
       onTap: () => setState(() => _groupFilter = value),
-      onLongPress: isAll ? null : () => _showGroupMenu(value),
+      onSecondaryTap: isAll ? null : () => _showGroupMenu(value),
       borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primary.withAlpha(30)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.dividerColor,
-          ),
+      child: body,
+    );
+    if (!draggable) return tap;
+    return Tooltip(
+      message: '长按拖动可调整顺序；右键可重命名或删除',
+      child: LongPressDraggable<String>(
+        data: value,
+        feedback: Material(
+          color: Colors.transparent,
+          child: Opacity(opacity: 0.85, child: body),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.textTheme.bodySmall?.color,
-          ),
-        ),
+        childWhenDragging: Opacity(opacity: 0.3, child: tap),
+        child: tap,
       ),
     );
   }
