@@ -228,6 +228,9 @@ class AppSettings {
   /// Android 是否已完成电池优化白名单引导。
   bool androidBatteryOptimizationAsked;
 
+  /// 分组显示顺序。未出现在此列表里的分组按首次出现顺序追加到末尾。
+  List<String> groupOrder;
+
   /// 检查更新与下载链接抓取时是否优先使用内嵌浏览器（实时 DOM）。
   ///
   /// - true（默认）：用 HeadlessInAppWebView 加载页面再取 HTML，
@@ -249,7 +252,9 @@ class AppSettings {
     this.logRetentionDays = 30,
     this.androidBatteryOptimizationAsked = false,
     this.useBrowserFetch = true,
-  })  : proxy = proxy ?? ProxyConfig(),
+    List<String>? groupOrder,
+  })  : groupOrder = groupOrder ?? <String>[],
+        proxy = proxy ?? ProxyConfig(),
         schedule = schedule ?? ScheduleConfig(),
         notifications = notifications ?? NotificationConfig();
 
@@ -267,6 +272,7 @@ class AppSettings {
         'logRetentionDays': logRetentionDays,
         'androidBatteryOptimizationAsked': androidBatteryOptimizationAsked,
         'useBrowserFetch': useBrowserFetch,
+        'groupOrder': groupOrder,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic>? j) {
@@ -289,6 +295,9 @@ class AppSettings {
       androidBatteryOptimizationAsked:
           (j['androidBatteryOptimizationAsked'] as bool?) ?? false,
       useBrowserFetch: (j['useBrowserFetch'] as bool?) ?? true,
+      groupOrder: ((j['groupOrder'] as List?) ?? [])
+          .whereType<String>()
+          .toList(),
     );
   }
 
