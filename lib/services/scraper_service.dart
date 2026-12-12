@@ -106,8 +106,8 @@ class ScraperService {
     final proxyUrl = proxyCfg.configured ? proxyCfg.fullUrl : null;
 
     final requestedSeconds = timeoutSeconds ?? settings.requestTimeoutSeconds;
-    final effectiveTimeout = requestedSeconds < 30
-        ? const Duration(seconds: 30)
+    final effectiveTimeout = requestedSeconds < 10
+        ? const Duration(seconds: 10)
         : Duration(seconds: requestedSeconds);
 
     final waitMs = rule.waitAfterLoadMs > 0 ? rule.waitAfterLoadMs : 800;
@@ -207,9 +207,20 @@ class ScraperService {
         uri,
         headers: const {
           'Accept':
-              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+              'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,'
+              'image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8,ja;q=0.7',
+          'Accept-Encoding': 'gzip, deflate, br',
           'User-Agent': _defaultUserAgent,
+          'Sec-Ch-Ua':
+              '"Chromium";v="122", "Not(A:Brand";v="24", "Google Chrome";v="122"',
+          'Sec-Ch-Ua-Mobile': '?0',
+          'Sec-Ch-Ua-Platform': '"Windows"',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-User': '?1',
+          'Upgrade-Insecure-Requests': '1',
         },
       ).timeout(timeout);
 
